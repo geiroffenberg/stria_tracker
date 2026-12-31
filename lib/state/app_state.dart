@@ -300,6 +300,9 @@ class AppState extends ChangeNotifier {
   // Set while building rows when any random-driven command (CHA, RNI, RAN,
   // random ARP) was rolled, so each pass is rebuilt and the dice are re-rolled.
   bool _loopBuildUsedRandom = false;
+  // Song-follow playback does not pick up pattern edits live; the user is told
+  // once per Play so it doesn't look like a bug.
+  bool _songFollowEditHintShown = false;
   // The absolute row range locked in at play() for the current pattern session.
   // Both are inclusive indices into currentPattern. Captured once so that
   // mid-playback selection changes don't disturb the running engine.
@@ -4610,6 +4613,7 @@ class AppState extends ChangeNotifier {
     // SONG(0), INST(2), MIXER(3) → song follows arrangement;
     // PATTERN(1) → loops current pattern only.
     _playbackFollowsSong = (_activeTabIndex != 1);
+    _songFollowEditHintShown = false;
     _queuedArrangementSlot = null;
     if (_playbackFollowsSong && song.patterns.isNotEmpty) {
       _playheadArrangementSlot = _currentArrangementSlotIndex.clamp(
@@ -5253,6 +5257,7 @@ class AppState extends ChangeNotifier {
     // Every undoable pattern edit is a musical change: refresh the next loop
     // pass. (Called just before the mutation; the upload is debounced.)
     _markLoopPassDirty();
+    _hintSongFollowEditsNotLive();
     if (_patternMutationInProgress) return;
     _patternMutationInProgress = true;
     scheduleMicrotask(() => _patternMutationInProgress = false);
@@ -5771,6 +5776,24 @@ class AppState extends ChangeNotifier {
       const Duration(milliseconds: 150),
       () => unawaited(_requestLoopPassUpload()),
     );
+  }
+
+  /// Tells the user, once per Play, that pattern edits made during song
+  /// playback (Play pressed on SONG/INST/MIXER) are not heard until restart.
+  void _hintSongFollowEditsNotLive() {
+    if (!isPlaying ||
+        !_playbackFollowsSong ||
+        _playingSongPlan ||
+        isExportingAudio ||
+        _songFollowEditHintShown) {
+      return;
+    }
+    _songFollowEditHintShown = true;
+    // Reset first so the same text notifies again on a later Play.
+    playbackError.value = null;
+    playbackError.value =
+        'Song playback does not pick up edits live. Stop and press Play from '
+        'the PATTERN tab to loop and hear changes.';
   }
 
   /// Uploads the next loop pass if it is stale and it is safe to do so now.

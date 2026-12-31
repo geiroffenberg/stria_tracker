@@ -190,4 +190,43 @@ void main() {
 
     expect(nextPasses(), isEmpty);
   });
+
+  test(
+    'edits during song playback show a restart hint once per Play',
+    () async {
+      final hints = <String>[];
+      state.playbackError.addListener(() {
+        final text = state.playbackError.value;
+        if (text != null) hints.add(text);
+      });
+      state.setActiveTabIndex(0);
+      await state.play();
+      expect(state.playbackFollowsSong, isTrue);
+
+      state.setNote(2, NoteValue.fromScrollIndex(60));
+      state.setNote(3, NoteValue.fromScrollIndex(61));
+      expect(hints, hasLength(1));
+      expect(hints.single, contains('PATTERN tab'));
+
+      state.stop();
+      await state.play();
+      state.setNote(5, NoteValue.fromScrollIndex(62));
+      expect(hints, hasLength(2));
+    },
+  );
+
+  test('pattern-mode edits and edits while stopped show no hint', () async {
+    var hints = 0;
+    state.playbackError.addListener(() {
+      if (state.playbackError.value != null) hints++;
+    });
+    state.setActiveTabIndex(0);
+    state.setNote(1, NoteValue.fromScrollIndex(60));
+
+    state.setActiveTabIndex(1);
+    await state.play();
+    state.setNote(2, NoteValue.fromScrollIndex(61));
+
+    expect(hints, 0);
+  });
 }
