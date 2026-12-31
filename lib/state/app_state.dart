@@ -284,10 +284,22 @@ class AppState extends ChangeNotifier {
   bool _playheadPollInFlight = false;
   bool _nextPassScheduled =
       false; // double-buffer: true once next loop pass is in C++ pending queue
-  // True when the next loop pass needs fresh rows because musical playback
-  // data was rebuilt while the pattern is playing. Mixer-only changes do not
-  // set this; native mixer routing is applied without touching the queue.
-  bool _loopPassDirty = true;
+  // True when the next loop pass needs fresh rows: the pattern or an
+  // instrument was edited while looping, the native queue was rebuilt from
+  // mid-pass, or the last build rolled random effects. Mixer-only changes do
+  // not set this; native mixer routing is applied without touching the queue.
+  bool _loopPassDirty = false;
+  // Uploads the next loop pass shortly after an edit so a change is heard on
+  // the next pass instead of whenever the loop happens to restart.
+  Timer? _loopPassUploadTimer;
+  bool _loopPassUploadInFlight = false;
+  int _patternQueueLoadsInFlight = 0;
+  // Bumped whenever the native queue is rebuilt, which discards its pending
+  // pass; lets an in-progress next-pass upload detect that it went stale.
+  int _patternQueueGeneration = 0;
+  // Set while building rows when any random-driven command (CHA, RNI, RAN,
+  // random ARP) was rolled, so each pass is rebuilt and the dice are re-rolled.
+  bool _loopBuildUsedRandom = false;
   // The absolute row range locked in at play() for the current pattern session.
   // Both are inclusive indices into currentPattern. Captured once so that
   // mid-playback selection changes don't disturb the running engine.
@@ -1060,6 +1072,7 @@ class AppState extends ChangeNotifier {
     // non-empty slot would leave stale data from the previous type.
     if (index < 0 || index >= instruments.length) return;
     instruments[index].type = type;
+    _markLoopPassDirty();
     notifyListeners();
   }
 
@@ -1073,6 +1086,7 @@ class AppState extends ChangeNotifier {
       await AudioEngine.instance.setSamplerSample(index, null);
     }
     instruments[index] = InstrumentModel.empty(index);
+    _markLoopPassDirty();
     notifyListeners();
   }
 
@@ -1104,6 +1118,7 @@ class AppState extends ChangeNotifier {
       );
     }
 
+    _markLoopPassDirty();
     notifyListeners();
     return dest;
   }
@@ -1122,7 +1137,14 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _doLiveInstrumentRebuild() async {
-    if (!isPlaying || _playbackFollowsSong || _liveRebuildInFlight) return;
+    if (!isPlaying || _playbackFollowsSong) return;
+    // Too close to the loop boundary (or another rebuild is running) to
+    // rebuild mid-pass safely: let the next pass carry the change instead.
+    if (_liveRebuildInFlight ||
+        (_loopPlaybackEnabled && _playheadInLoopTail)) {
+      _markLoopPassDirty();
+      return;
+    }
     _liveRebuildInFlight = true;
     try {
       await _loadNativePatternPlaybackQueue(
@@ -1132,6 +1154,7 @@ class AppState extends ChangeNotifier {
       );
       if (isPlaying && !_playbackFollowsSong) {
         await AudioEngine.instance.start();
+        unawaited(_requestLoopPassUpload());
       }
     } finally {
       _liveRebuildInFlight = false;
@@ -2683,6 +2706,7 @@ class AppState extends ChangeNotifier {
       );
     }
 
+    _markLoopPassDirty();
     notifyListeners();
   }
 
@@ -4634,6 +4658,7 @@ class AppState extends ChangeNotifier {
     );
     await AudioEngine.instance.start();
     _startNativePatternPlayheadPoller();
+    unawaited(_requestLoopPassUpload());
     notifyListeners();
   }
 
@@ -4662,7 +4687,14 @@ class AppState extends ChangeNotifier {
       // Sync the native looping flag immediately so the engine stops/continues
       // at the current pass boundary without waiting for the next poll.
       unawaited(AudioEngine.instance.setQueuedPlaybackLooping(enabled));
-      if (!enabled) _nextPassScheduled = false;
+      if (!enabled) {
+        _nextPassScheduled = false;
+        _loopPassUploadTimer?.cancel();
+      } else {
+        // The queue may have been loaded with looping off and edited since;
+        // make sure a fresh next pass exists for the wrap.
+        _markLoopPassDirty();
+      }
     }
     notifyListeners();
   }
@@ -4677,6 +4709,8 @@ class AppState extends ChangeNotifier {
     if (isExportingAudio) return;
     _playheadTimer?.cancel();
     _playheadTimer = null;
+    _loopPassUploadTimer?.cancel();
+    _loopPassDirty = false;
     _playheadPollInFlight = false;
     _songPollInFlight = false;
     isPlaying = false;
@@ -5216,6 +5250,9 @@ class AppState extends ChangeNotifier {
   void _pushPatternUndo(String label) => _pushUndoFor(currentPattern, label);
 
   void _pushUndoFor(PatternModel p, String label) {
+    // Every undoable pattern edit is a musical change: refresh the next loop
+    // pass. (Called just before the mutation; the upload is debounced.)
+    _markLoopPassDirty();
     if (_patternMutationInProgress) return;
     _patternMutationInProgress = true;
     scheduleMicrotask(() => _patternMutationInProgress = false);
@@ -5438,6 +5475,7 @@ class AppState extends ChangeNotifier {
   /// Snapshot the arrangement BEFORE a mutation. Pass [label] for the action.
   /// No-op if a compound operation is already in progress.
   void _pushSongUndo(String label) {
+    _markLoopPassDirty();
     if (_songMutationInProgress) return;
     _songUndo.pushUndo(_songArrangementJson(), label);
   }
@@ -5602,6 +5640,7 @@ class AppState extends ChangeNotifier {
     bool continueCarry = false,
   }) {
     final originalPlayheadRow = playheadRow;
+    _loopBuildUsedRandom = false;
     final pattern = song.patterns[_currentPatternIndex];
     final safeStart = startRow.clamp(0, pattern.rowCount - 1);
     final safeEnd = (endRow ?? pattern.rowCount - 1).clamp(
@@ -5649,39 +5688,121 @@ class AppState extends ChangeNotifier {
       endRow: endRow,
       continueCarry: continueCarry,
     );
+    final usedRandom = _loopBuildUsedRandom;
+    // A queue that doesn't cover the whole locked loop range (rebuilt from the
+    // playhead) would otherwise be replayed at the wrap, shrinking the loop.
+    final partial =
+        startRow != _playbackStartRow ||
+        (endRow != null && endRow != _playbackEndRow);
     _nextPassScheduled = false;
     _loopPassDirty = false;
-    // Update send routing based on carry state from row building.
-    final sendRouting = _buildStaticSendRouting();
-    await AudioEngine.instance.setSendRouting(sendRouting);
-    await AudioEngine.instance.enqueueAllPlaybackRows(
-      loop: _loopPlaybackEnabled,
-      rows: scheduledRows
-          .map(
-            (r) => {
-              'lineSamples': r.lineSamples,
-              'rowData': r.rowData,
-              'immediateKillMask': r.immediateKillMask,
-              'retrigData': r.retrigData,
-              'arpData': r.arpData,
-              'delayData': r.delayData,
-              'killData': r.killData,
-              'sliceCommandData': r.sliceCommandData,
-              'mixerCommandData': r.mixerCommandData,
-              'insertFxCommandData': r.insertFxCommandData,
-              'pitchRampData': r.pitchRampData,
-              'sendRoutingCommandData': r.sendRoutingCommandData,
-            },
-          )
-          .toList(),
+    _patternQueueGeneration++;
+    _patternQueueLoadsInFlight++;
+    try {
+      // Update send routing based on carry state from row building.
+      final sendRouting = _buildStaticSendRouting();
+      await AudioEngine.instance.setSendRouting(sendRouting);
+      await AudioEngine.instance.enqueueAllPlaybackRows(
+        loop: _loopPlaybackEnabled,
+        rows: _encodeScheduledRows(scheduledRows),
+      );
+    } finally {
+      _patternQueueLoadsInFlight--;
+    }
+    // Enqueueing discards the native pending pass, so queue a full one when
+    // this load was partial or its random rolls should differ on the next pass.
+    if (_patternLoopActive && (partial || usedRandom)) {
+      _loopPassDirty = true;
+    }
+  }
+
+  List<Map<String, dynamic>> _encodeScheduledRows(
+    List<_ScheduledPlaybackRow> rows,
+  ) => rows
+      .map(
+        (r) => {
+          'lineSamples': r.lineSamples,
+          'rowData': r.rowData,
+          'immediateKillMask': r.immediateKillMask,
+          'retrigData': r.retrigData,
+          'arpData': r.arpData,
+          'delayData': r.delayData,
+          'killData': r.killData,
+          'sliceCommandData': r.sliceCommandData,
+          'mixerCommandData': r.mixerCommandData,
+          'insertFxCommandData': r.insertFxCommandData,
+          'pitchRampData': r.pitchRampData,
+          'sendRoutingCommandData': r.sendRoutingCommandData,
+        },
+      )
+      .toList();
+
+  /// True while the pattern loop (not song / song-plan playback) is running
+  /// with looping on — the only state where a pending next pass is used.
+  bool get _patternLoopActive =>
+      isPlaying && !_playbackFollowsSong && _loopPlaybackEnabled;
+
+  /// A next pass may be uploaded only while the playhead is at least two rows
+  /// from the loop boundary, so the upload cannot race the native pass swap.
+  bool get _loopUploadWindowOpen {
+    final selLen = _playbackEndRow - _playbackStartRow + 1;
+    final relPos = playheadRow - _playbackStartRow;
+    return selLen > 2 &&
+        _playbackEndRow < rowCount &&
+        relPos >= 0 &&
+        relPos <= selLen - 2;
+  }
+
+  /// True on the last row of a loop long enough to use pass swapping, where
+  /// rebuilding the native queue would race the loop boundary.
+  bool get _playheadInLoopTail {
+    final selLen = _playbackEndRow - _playbackStartRow + 1;
+    return selLen > 2 && playheadRow - _playbackStartRow >= selLen - 1;
+  }
+
+  /// Flags the next loop pass as stale and, if the pattern loop is running,
+  /// schedules its upload shortly after the last edit (debounced so a burst of
+  /// edits uploads once).
+  void _markLoopPassDirty() {
+    _loopPassDirty = true;
+    if (!_patternLoopActive) return;
+    _loopPassUploadTimer?.cancel();
+    _loopPassUploadTimer = Timer(
+      const Duration(milliseconds: 150),
+      () => unawaited(_requestLoopPassUpload()),
     );
+  }
+
+  /// Uploads the next loop pass if it is stale and it is safe to do so now.
+  /// Otherwise the pass stays dirty and is retried at the loop wrap or when
+  /// the playhead reaches the end-of-pass trigger row.
+  Future<void> _requestLoopPassUpload() async {
+    if (_loopPassUploadInFlight) return;
+    _loopPassUploadInFlight = true;
+    try {
+      while (_loopPassDirty &&
+          _patternLoopActive &&
+          _patternQueueLoadsInFlight == 0 &&
+          _loopUploadWindowOpen) {
+        await _scheduleNextLoopPass();
+      }
+    } catch (error) {
+      // Leave the pass dirty so the next trigger retries the upload.
+      _loopPassDirty = true;
+      debugPrint('Next loop pass upload failed: $error');
+    } finally {
+      _loopPassUploadInFlight = false;
+    }
   }
 
   /// Pre-builds the next loop pass from the live pattern and loads it into
   /// the C++ pending buffer. At the next native loop boundary the engine
   /// swaps it in atomically — zero gap, edits picked up every pass.
   Future<void> _scheduleNextLoopPass() async {
-    if (!_loopPassDirty) return;
+    // Clear before building: an edit that lands during the upload re-marks the
+    // pass dirty and is picked up by the next iteration instead of being lost.
+    _loopPassDirty = false;
+    final generation = _patternQueueGeneration;
     final rows = _buildScheduledRows(
       startRow: _playbackStartRow,
       endRow: _playbackEndRow,
@@ -5690,27 +5811,13 @@ class AppState extends ChangeNotifier {
     // Update send routing based on carry state from row building.
     final sendRouting = _buildStaticSendRouting();
     await AudioEngine.instance.setSendRouting(sendRouting);
-    await AudioEngine.instance.scheduleNextLoopRows(
-      rows
-          .map(
-            (r) => {
-              'lineSamples': r.lineSamples,
-              'rowData': r.rowData,
-              'immediateKillMask': r.immediateKillMask,
-              'retrigData': r.retrigData,
-              'arpData': r.arpData,
-              'delayData': r.delayData,
-              'killData': r.killData,
-              'sliceCommandData': r.sliceCommandData,
-              'mixerCommandData': r.mixerCommandData,
-              'insertFxCommandData': r.insertFxCommandData,
-              'pitchRampData': r.pitchRampData,
-              'sendRoutingCommandData': r.sendRoutingCommandData,
-            },
-          )
-          .toList(),
-    );
-    _loopPassDirty = false;
+    if (!_patternLoopActive) return;
+    if (generation != _patternQueueGeneration) {
+      // The native queue was reloaded meanwhile; this pass is stale.
+      _loopPassDirty = true;
+      return;
+    }
+    await AudioEngine.instance.scheduleNextLoopRows(_encodeScheduledRows(rows));
   }
 
   void _startNativePatternPlayheadPoller() {
@@ -5742,22 +5849,23 @@ class AppState extends ChangeNotifier {
         }
         // Loop happened: the C++ engine already swapped in the pending pass
         // (or replayed old rows if no pending pass was ready). Reset the flag
-        // so we pre-build and schedule the *next* pass immediately.
+        // so the end-of-pass trigger can fire again for the *next* pass.
         _nextPassScheduled = false;
+        // Random rolls (CHA/RNI/RAN/random ARP) are fixed at build time, so
+        // rebuild each pass to keep them varying. Also retries an upload that
+        // was deferred because the edit landed in the last row of the pass.
+        if (_loopBuildUsedRandom) _loopPassDirty = true;
+        unawaited(_requestLoopPassUpload());
       }
-      // Pre-build the next pass when we are 2 rows from the end of the
-      // current pass — enough lead time for the single channel call to
-      // complete before the native loop boundary.
-      // Guard: skip for ranges of ≤ 2 rows (timing too tight; engine re-uses
-      // its buffer until the next scheduled pass lands).
+      // Safety net for a still-dirty pass: when the playhead is 2 rows from
+      // the end, upload it (guard: skip ranges of ≤ 2 rows, where timing is too
+      // tight; the engine re-uses its buffer until a new pass lands).
       if (_loopPlaybackEnabled &&
           !_nextPassScheduled &&
           selLen > 2 &&
           playheadRow >= _playbackEndRow - 1) {
         _nextPassScheduled = true;
-        if (_loopPassDirty) {
-          unawaited(_scheduleNextLoopPass());
-        }
+        unawaited(_requestLoopPassUpload());
       }
       notifyListeners();
     } finally {
@@ -6265,7 +6373,9 @@ class AppState extends ChangeNotifier {
         endRow: _playbackEndRow,
       ).then((_) {
         if (isPlaying) {
-          return AudioEngine.instance.start();
+          return AudioEngine.instance.start().then((_) {
+            unawaited(_requestLoopPassUpload());
+          });
         }
       }),
     );
@@ -6779,6 +6889,7 @@ class AppState extends ChangeNotifier {
           final maxSlot = math
               .max(currentSlot, rniUpperLimit)
               .clamp(0, instruments.length - 1);
+          if (maxSlot > minSlot) _loopBuildUsedRandom = true;
           currentSlot = minSlot + rng.nextInt((maxSlot - minSlot + 1));
           waveCmd = _waveCodeForInstrumentSlot(currentSlot);
           instrumentTypeCmd = _instrumentTypeCodeForSlot(currentSlot);
@@ -6798,6 +6909,7 @@ class AppState extends ChangeNotifier {
             for (int s = 1; s <= SamplerParams.sliceCount; s++) {
               if (sp.sliceStartValue(s) > 0) activeSlices.add(s);
             }
+            if (activeSlices.isNotEmpty) _loopBuildUsedRandom = true;
             if (activeSlices.isNotEmpty && rng.nextInt(100) < ranChancePct) {
               samplerSlice = activeSlices[rng.nextInt(activeSlices.length)];
               samplerSliceActive = true;
@@ -6845,6 +6957,7 @@ class AppState extends ChangeNotifier {
       // If chance fails, treat as hold (no new note trigger).
       if (noteCmd >= 0 && chancePct != null) {
         final pct = chancePct.clamp(0, 99);
+        _loopBuildUsedRandom = true;
         if (rng.nextInt(100) >= pct) {
           noteCmd = -1;
           delayPct = 0;
@@ -6952,6 +7065,7 @@ class AppState extends ChangeNotifier {
             // Random: shuffle the three notes for this octave
             final notes = [base, int1, int2];
             // Seeded shuffle for deterministic "random" feel
+            _loopBuildUsedRandom = true;
             notes.shuffle(rng);
             cycle.addAll(notes);
           }
@@ -10009,6 +10123,7 @@ class AppState extends ChangeNotifier {
     playbackError.dispose();
     _autosaveTimer?.cancel();
     _instrumentParamRebuildTimer?.cancel();
+    _loopPassUploadTimer?.cancel();
     _playheadTimer?.cancel();
     _previewAutoStopTimer?.cancel();
     _synthPreviewStopTimer?.cancel();
