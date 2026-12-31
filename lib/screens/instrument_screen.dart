@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:file_picker/file_picker.dart';
 import '../audio/audio_engine.dart';
 import '../audio/wav_encoder.dart';
+import '../audio/wav_format.dart';
 import '../models/instrument_model.dart';
 import '../models/drum_synth_preset_bank.dart';
 import '../models/karplus_preset_bank.dart';
@@ -2711,7 +2712,7 @@ class _SamplerEditorState extends State<_SamplerEditor>
         if (body + chunkSize > bytes.length) break;
 
         if (matchAscii(pos, 'fmt ') && chunkSize >= 16) {
-          audioFormat = readLe16(body + 0);
+          audioFormat = WavFormat.tag(bd, body, chunkSize);
           channels = readLe16(body + 2);
           bitsPerSample = readLe16(body + 14);
         } else if (matchAscii(pos, 'data')) {
@@ -2725,7 +2726,7 @@ class _SamplerEditorState extends State<_SamplerEditor>
       if (dataOffset < 0 ||
           dataSize <= 0 ||
           channels <= 0 ||
-          bitsPerSample <= 0) {
+          !WavFormat.isSupported(audioFormat, bitsPerSample)) {
         return null;
       }
 
@@ -2752,24 +2753,7 @@ class _SamplerEditorState extends State<_SamplerEditor>
 
           for (int ch = 0; ch < channels; ch++) {
             final sampleOff = frameBase + ch * bytesPerSample;
-            double sample = 0.0;
-            if (audioFormat == 1 && bitsPerSample == 8) {
-              sample = (bytes[sampleOff] - 128) / 128.0;
-            } else if (audioFormat == 1 && bitsPerSample == 16) {
-              sample = bd.getInt16(sampleOff, Endian.little) / 32768.0;
-            } else if (audioFormat == 1 && bitsPerSample == 24) {
-              final raw =
-                  bytes[sampleOff] |
-                  (bytes[sampleOff + 1] << 8) |
-                  (bytes[sampleOff + 2] << 16);
-              final signed = (raw & 0x800000) != 0 ? (raw | ~0xFFFFFF) : raw;
-              sample = signed / 8388608.0;
-            } else if (audioFormat == 3 && bitsPerSample == 32) {
-              sample = bd.getFloat32(sampleOff, Endian.little);
-            } else {
-              return null;
-            }
-            mono += sample;
+            mono += WavFormat.sample(bd, sampleOff, audioFormat, bitsPerSample);
           }
           mono /= channels;
           final absV = mono.abs();

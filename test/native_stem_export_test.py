@@ -1,7 +1,7 @@
 """Run with python3 test/native_stem_export_test.py (requires clang++).
 
-Checks voice recovery, sampler loop attacks, master WAV and stem export using the complete production engine
-offline; only Android logging and the audio-device API are stubbed.
+Checks voice recovery, sampler loop attacks, sampler WAV formats, master WAV and stem export using the complete
+production engine offline; only Android logging and the audio-device API are stubbed.
 No audio device or Android runtime is required.
 Also checks Song Plan queue boundaries and sample-aligned track mutes.
 """
@@ -344,10 +344,82 @@ void checkSamplerLoopAttack(const std::string& dir) {
     }
     std::cout << "All sampler pattern-loop attack and OFF checks passed\n";
 }
+std::vector<uint8_t> wavFmt(int tag, int channels, int bits, bool extensible) {
+    std::vector<uint8_t> fmt(extensible ? 40 : 16, 0);
+    auto put=[&](size_t at, uint32_t value, int size) {
+        for (int i=0;i<size;++i) fmt[at+i]=(value>>(8*i))&255;
+    };
+    put(0,extensible ? 0xFFFE : tag,2);put(2,channels,2);put(4,48000,4);
+    put(8,48000*channels*bits/8,4);put(12,channels*bits/8,2);put(14,bits,2);
+    if (extensible) {
+        const uint8_t guidTail[14]={0,0,0,0,0x10,0,0x80,0,0,0xAA,0,0x38,0x9B,0x71};
+        put(16,22,2);put(18,bits,2);put(20,channels==2 ? 3 : 4,4);put(24,tag,2);
+        std::copy(guidTail,guidTail+14,fmt.begin()+26);
+    }
+    return fmt;
+}
+// Writes 16-bit values left-justified in 16/24/32-bit integers, or as float.
+void writeWav(const std::string& path, const std::vector<uint8_t>& fmt,
+              const std::vector<int>& values, int tag, int channels, int bits) {
+    std::vector<uint8_t> data;
+    for (int value : values) {
+        uint32_t raw=static_cast<uint32_t>(value)<<(bits-16);
+        if (tag==3) { const float f=value/32768.0f; std::memcpy(&raw,&f,4); }
+        for (int c=0;c<channels;++c)
+            for (int i=0;i<bits/8;++i) data.push_back((raw>>(8*i))&255);
+    }
+    std::vector<uint8_t> file;
+    auto chunk=[&](const char* id, uint32_t size) {
+        file.insert(file.end(),id,id+4);
+        for (int i=0;i<4;++i) file.push_back((size>>(8*i))&255);
+    };
+    chunk("RIFF",20+fmt.size()+data.size());
+    const char* wave="WAVE";
+    file.insert(file.end(),wave,wave+4);
+    chunk("fmt ",fmt.size());file.insert(file.end(),fmt.begin(),fmt.end());
+    chunk("data",data.size());file.insert(file.end(),data.begin(),data.end());
+    std::ofstream(path,std::ios::binary).write(
+        reinterpret_cast<const char*>(file.data()),file.size());
+}
+void checkSamplerWavFormats(const std::string& dir) {
+    // Every encoding stores these values exactly, so playback must be identical.
+    std::vector<int> values(4800);
+    for (size_t i=0;i<values.size();++i) values[i]=std::lround(12000*std::sin(i*.05));
+    values[1]=-32768;values[2]=32767;
+    auto render=[&](const std::string& name, int tag, int channels, int bits, bool extensible) {
+        const auto path=dir+"/"+name;
+        writeWav(path,wavFmt(tag,channels,bits,extensible),values,tag,channels,bits);
+        auto engine=voiceEngine();
+        check(engine->setSamplerSample(0,path), ("sampler loads "+name).c_str());
+        QueuedPlaybackRow row;
+        row.lineSamples=48000;row.rowData=voiceRow(60,1);
+        row.rowData[5+16]=255;
+        engine->enqueuePlaybackRow(row);
+        int rate;
+        return engine->renderOffline(rate,0);
+    };
+    const auto reference=render("pcm16.wav",1,1,16,false);
+    check(energy(reference)>.01, "16-bit reference sample is audible");
+    check(render("ext-pcm24-stereo.wav",1,2,24,true)==reference,
+          "extensible 24-bit stereo WAV plays like the 16-bit original");
+    check(render("ext-float32.wav",3,1,32,true)==reference,
+          "extensible float WAV plays like the 16-bit original");
+    check(render("pcm32.wav",1,1,32,false)==reference,
+          "32-bit integer WAV plays like the 16-bit original");
+    auto engine=voiceEngine();
+    writeWav(dir+"/ext-adpcm.wav",wavFmt(2,1,16,true),values,2,1,16);
+    check(!engine->setSamplerSample(0,dir+"/ext-adpcm.wav"),
+          "extensible WAV with an unsupported SubFormat is rejected");
+    writeWav(dir+"/short-ext.wav",wavFmt(0xFFFE,1,16,false),values,1,1,16);
+    check(!engine->setSamplerSample(0,dir+"/short-ext.wav"),
+          "extensible tag without a SubFormat is rejected");
+    std::cout << "All sampler WAV format checks passed\n";
+}
 int main(int argc, char** argv) {
     checkVoiceRecovery();
     const std::string dir=argv[1];
     checkSamplerLoopAttack(dir);
+    checkSamplerWavFormats(dir);
     for (bool master : {false, true}) {
         for (int tail : {0, 1, 6}) {
             auto buffered=make(master,false);

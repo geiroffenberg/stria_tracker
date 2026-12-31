@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -341,4 +343,154 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  test('load errors say which files cannot be loaded', () async {
+    rejectedPath = await sample('song.mp3');
+    expect(
+      await state.loadSamplerSampleFromPath(rejectedPath!),
+      'MP3 files are not supported. Please convert to WAV.',
+    );
+    rejectedPath = await sample('broken.wav');
+    expect(
+      await state.loadSamplerSampleFromPath(rejectedPath!),
+      'Unsupported or damaged WAV file '
+      '(needs 8/16/24/32-bit PCM or 32-bit float)',
+    );
+    expect(state.currentInstrument.sampler.samplePath, isNull);
+  });
+
+  test('sample tools read extensible and 32-bit integer WAVs', () async {
+    Future<List<List<int>>> toolOutputs(String name, Uint8List wav) async {
+      final path = '${directory.path}/$name';
+      File(path).writeAsBytesSync(wav);
+      final outputs = <List<int>>[];
+      for (final tool in [
+        state.cropCurrentSamplerToNewSample,
+        state.chopToNewSlot,
+        state.chopAllSlicesToNewSlots,
+        state.reverseCurrentSampler,
+      ]) {
+        state.selectInstrument(0);
+        expect(await state.loadSamplerSampleFromPath(path), isNull);
+        state.currentInstrument.sampler
+          ..start = 0.1
+          ..end = 0.8
+          ..setSliceStart(0, 500);
+        expect(await tool(), isNull, reason: name);
+        final output = state.currentInstrument.sampler.samplePath!;
+        outputs.add(File(output).readAsBytesSync());
+      }
+      return outputs;
+    }
+
+    final reference = await toolOutputs('pcm16.wav', _wav(1, 16));
+    expect(
+      await toolOutputs('ext24.wav', _wav(1, 24, channels: 2, ext: true)),
+      reference,
+    );
+    expect(
+      await toolOutputs('extfloat.wav', _wav(3, 32, ext: true)),
+      reference,
+    );
+    expect(await toolOutputs('int32.wav', _wav(1, 32)), reference);
+  });
+
+  testWidgets('waveform shows extensible and 32-bit integer WAVs', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      AppStateScope(
+        state: state,
+        child: const MaterialApp(home: Scaffold(body: InstrumentScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final loading = find.text('Loading waveform...');
+    expect(find.text('Empty'), findsOneWidget);
+    final files = {
+      'ext24.wav': _wav(1, 24, channels: 2, ext: true),
+      'extfloat.wav': _wav(3, 32, ext: true),
+      'int32.wav': _wav(1, 32),
+    };
+    for (final MapEntry(key: name, value: bytes) in files.entries) {
+      final path = '${directory.path}/$name';
+      File(path).writeAsBytesSync(bytes);
+      await tester.runAsync(() async {
+        await state.loadSamplerSampleFromPath(path);
+        await tester.pump();
+        expect(loading, findsOneWidget);
+        for (var i = 0; i < 100 && loading.evaluate().isNotEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await tester.pump();
+        }
+      });
+      expect(loading, findsNothing, reason: name);
+      expect(find.text('Empty'), findsNothing, reason: name);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+}
+
+/// A 48 kHz WAV of a test signal whose 16-bit values every encoding stores
+/// exactly, so all encodings must decode to the same audio.
+Uint8List _wav(int tag, int bits, {int channels = 1, bool ext = false}) {
+  final values = List<int>.generate(
+    4800,
+    (i) => (12000 * math.sin(i * .05)).round(),
+  );
+  values[1] = -32768;
+  values[2] = 32767;
+  final fmtSize = ext ? 40 : 16;
+  final width = bits ~/ 8;
+  final dataSize = values.length * channels * width;
+  final out = ByteData(28 + fmtSize + dataSize);
+  void id(int at, String text) {
+    for (var i = 0; i < 4; i++) {
+      out.setUint8(at + i, text.codeUnitAt(i));
+    }
+  }
+
+  id(0, 'RIFF');
+  out.setUint32(4, out.lengthInBytes - 8, Endian.little);
+  id(8, 'WAVE');
+  id(12, 'fmt ');
+  out.setUint32(16, fmtSize, Endian.little);
+  out.setUint16(20, ext ? 0xFFFE : tag, Endian.little);
+  out.setUint16(22, channels, Endian.little);
+  out.setUint32(24, 48000, Endian.little);
+  out.setUint32(28, 48000 * channels * width, Endian.little);
+  out.setUint16(32, channels * width, Endian.little);
+  out.setUint16(34, bits, Endian.little);
+  if (ext) {
+    out.setUint16(36, 22, Endian.little);
+    out.setUint16(38, bits, Endian.little);
+    out.setUint32(40, channels == 2 ? 3 : 4, Endian.little);
+    // SubFormat GUID: the real format tag, then the standard GUID tail.
+    out.setUint16(44, tag, Endian.little);
+    const tail = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71];
+    for (var i = 0; i < tail.length; i++) {
+      out.setUint8(46 + i, tail[i]);
+    }
+  }
+  id(20 + fmtSize, 'data');
+  out.setUint32(24 + fmtSize, dataSize, Endian.little);
+  var at = 28 + fmtSize;
+  for (final value in values) {
+    for (var c = 0; c < channels; c++) {
+      if (tag == 3) {
+        out.setFloat32(at, value / 32768, Endian.little);
+      } else {
+        // Left-justified: wider integers keep the 16-bit value in their top
+        // bytes and zero below.
+        out.setInt16(at + width - 2, value, Endian.little);
+      }
+      at += width;
+    }
+  }
+  return out.buffer.asUint8List();
 }

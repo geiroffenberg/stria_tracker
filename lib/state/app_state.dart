@@ -11,6 +11,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import '../audio/audio_engine.dart';
 import '../audio/wav_encoder.dart';
+import '../audio/wav_format.dart';
 import '../models/cell.dart';
 import '../models/fx_envelope_run.dart';
 import '../models/instrument_model.dart';
@@ -7412,6 +7413,17 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  static String _unloadableSampleMessage(String path) {
+    final name = path.split(Platform.pathSeparator).last;
+    final dot = name.lastIndexOf('.');
+    final ext = dot > 0 ? name.substring(dot + 1).toUpperCase() : '';
+    if (ext.isNotEmpty && ext != 'WAV' && ext != 'WAVE') {
+      return '$ext files are not supported. Please convert to WAV.';
+    }
+    return 'Unsupported or damaged WAV file '
+        '(needs 8/16/24/32-bit PCM or 32-bit float)';
+  }
+
   Future<String?> loadSamplerSampleFromPath(
     String path, {
     String? displayName,
@@ -7434,9 +7446,7 @@ class AppState extends ChangeNotifier {
         targetSlot,
         file.path,
       );
-      if (!ok) {
-        return 'Unsupported audio format (need WAV 8/16/24-bit PCM or 32-bit float)';
-      }
+      if (!ok) return _unloadableSampleMessage(file.path);
 
       final sp = instrument.sampler;
       sp.sampleName =
@@ -7573,7 +7583,7 @@ class AppState extends ChangeNotifier {
       final body = pos + 8;
       if (body + chunkSize > bytes.length) break;
       if (matchAscii(pos, 'fmt ') && chunkSize >= 16) {
-        audioFormat = readLe16(body + 0);
+        audioFormat = WavFormat.tag(bd, body, chunkSize);
         channels = readLe16(body + 2);
         sampleRate = readLe32(body + 4);
         bitsPerSample = readLe16(body + 14);
@@ -7585,8 +7595,7 @@ class AppState extends ChangeNotifier {
     }
     if (dataOffset < 0 ||
         channels <= 0 ||
-        bitsPerSample <= 0 ||
-        !(audioFormat == 1 || audioFormat == 3)) {
+        !WavFormat.isSupported(audioFormat, bitsPerSample)) {
       return 'Unsupported WAV format';
     }
 
@@ -7613,19 +7622,7 @@ class AppState extends ChangeNotifier {
       double mono = 0.0;
       for (int ch = 0; ch < channels; ch++) {
         final off = frameOff + ch * bytesPerSample;
-        double s = 0.0;
-        if (audioFormat == 1 && bitsPerSample == 8) {
-          s = (bytes[off] - 128) / 128.0;
-        } else if (audioFormat == 1 && bitsPerSample == 16) {
-          s = bd.getInt16(off, Endian.little) / 32768.0;
-        } else if (audioFormat == 1 && bitsPerSample == 24) {
-          int raw = bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16);
-          if (raw & 0x800000 != 0) raw |= ~0xFFFFFF;
-          s = raw / 8388608.0;
-        } else if (audioFormat == 3 && bitsPerSample == 32) {
-          s = bd.getFloat32(off, Endian.little);
-        }
-        mono += s;
+        mono += WavFormat.sample(bd, off, audioFormat, bitsPerSample);
       }
       final monoVal = (mono / channels).clamp(-1.0, 1.0);
       outSamples[f] = (monoVal * 32767.0).round().clamp(-32768, 32767);
@@ -7747,7 +7744,7 @@ class AppState extends ChangeNotifier {
       final body = pos + 8;
       if (body + chunkSize > bytes.length) break;
       if (matchAscii(pos, 'fmt ') && chunkSize >= 16) {
-        audioFormat = readLe16(body + 0);
+        audioFormat = WavFormat.tag(bd, body, chunkSize);
         channels = readLe16(body + 2);
         sampleRate = readLe32(body + 4);
         bitsPerSample = readLe16(body + 14);
@@ -7759,8 +7756,7 @@ class AppState extends ChangeNotifier {
     }
     if (dataOffset < 0 ||
         channels <= 0 ||
-        bitsPerSample <= 0 ||
-        !(audioFormat == 1 || audioFormat == 3)) {
+        !WavFormat.isSupported(audioFormat, bitsPerSample)) {
       return 'Unsupported WAV format';
     }
 
@@ -7800,20 +7796,7 @@ class AppState extends ChangeNotifier {
         double mono = 0.0;
         for (int ch = 0; ch < channels; ch++) {
           final off = frameOff + ch * bytesPerSample;
-          double s = 0.0;
-          if (audioFormat == 1 && bitsPerSample == 8) {
-            s = (bytes[off] - 128) / 128.0;
-          } else if (audioFormat == 1 && bitsPerSample == 16) {
-            s = bd.getInt16(off, Endian.little) / 32768.0;
-          } else if (audioFormat == 1 && bitsPerSample == 24) {
-            int raw =
-                bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16);
-            if (raw & 0x800000 != 0) raw |= ~0xFFFFFF;
-            s = raw / 8388608.0;
-          } else if (audioFormat == 3 && bitsPerSample == 32) {
-            s = bd.getFloat32(off, Endian.little);
-          }
-          mono += s;
+          mono += WavFormat.sample(bd, off, audioFormat, bitsPerSample);
         }
         final monoVal = (mono / channels).clamp(-1.0, 1.0);
         outSamples[f] = (monoVal * 32767.0).round().clamp(-32768, 32767);
@@ -7930,7 +7913,7 @@ class AppState extends ChangeNotifier {
       final body = pos + 8;
       if (body + chunkSize > bytes.length) break;
       if (matchAscii(pos, 'fmt ') && chunkSize >= 16) {
-        audioFormat = readLe16(body + 0);
+        audioFormat = WavFormat.tag(bd, body, chunkSize);
         channels = readLe16(body + 2);
         sampleRate = readLe32(body + 4);
         bitsPerSample = readLe16(body + 14);
@@ -7942,8 +7925,7 @@ class AppState extends ChangeNotifier {
     }
     if (dataOffset < 0 ||
         channels <= 0 ||
-        bitsPerSample <= 0 ||
-        !(audioFormat == 1 || audioFormat == 3)) {
+        !WavFormat.isSupported(audioFormat, bitsPerSample)) {
       return 'Unsupported WAV format';
     }
 
@@ -7970,19 +7952,7 @@ class AppState extends ChangeNotifier {
       double mono = 0.0;
       for (int ch = 0; ch < channels; ch++) {
         final off = frameOff + ch * bytesPerSample;
-        double s = 0.0;
-        if (audioFormat == 1 && bitsPerSample == 8) {
-          s = (bytes[off] - 128) / 128.0;
-        } else if (audioFormat == 1 && bitsPerSample == 16) {
-          s = bd.getInt16(off, Endian.little) / 32768.0;
-        } else if (audioFormat == 1 && bitsPerSample == 24) {
-          int raw = bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16);
-          if (raw & 0x800000 != 0) raw |= ~0xFFFFFF;
-          s = raw / 8388608.0;
-        } else if (audioFormat == 3 && bitsPerSample == 32) {
-          s = bd.getFloat32(off, Endian.little);
-        }
-        mono += s;
+        mono += WavFormat.sample(bd, off, audioFormat, bitsPerSample);
       }
       final monoVal = (mono / channels).clamp(-1.0, 1.0);
       outSamples[f] = (monoVal * 32767.0).round().clamp(-32768, 32767);
@@ -8081,7 +8051,7 @@ class AppState extends ChangeNotifier {
       final body = pos + 8;
       if (body + chunkSize > bytes.length) break;
       if (matchAscii(pos, 'fmt ') && chunkSize >= 16) {
-        audioFormat = readLe16(body + 0);
+        audioFormat = WavFormat.tag(bd, body, chunkSize);
         channels = readLe16(body + 2);
         sampleRate = readLe32(body + 4);
         bitsPerSample = readLe16(body + 14);
@@ -8093,8 +8063,7 @@ class AppState extends ChangeNotifier {
     }
     if (dataOffset < 0 ||
         channels <= 0 ||
-        bitsPerSample <= 0 ||
-        !(audioFormat == 1 || audioFormat == 3)) {
+        !WavFormat.isSupported(audioFormat, bitsPerSample)) {
       return null;
     }
 
@@ -8109,19 +8078,7 @@ class AppState extends ChangeNotifier {
       double sum = 0.0;
       for (int ch = 0; ch < channels; ch++) {
         final off = frameOff + ch * bytesPerSample;
-        double s = 0.0;
-        if (audioFormat == 1 && bitsPerSample == 8) {
-          s = (bytes[off] - 128) / 128.0;
-        } else if (audioFormat == 1 && bitsPerSample == 16) {
-          s = bd.getInt16(off, Endian.little) / 32768.0;
-        } else if (audioFormat == 1 && bitsPerSample == 24) {
-          int raw = bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16);
-          if (raw & 0x800000 != 0) raw |= ~0xFFFFFF;
-          s = raw / 8388608.0;
-        } else if (audioFormat == 3 && bitsPerSample == 32) {
-          s = bd.getFloat32(off, Endian.little);
-        }
-        sum += s;
+        sum += WavFormat.sample(bd, off, audioFormat, bitsPerSample);
       }
       mono[f] = (sum / channels).clamp(-1.0, 1.0);
     }

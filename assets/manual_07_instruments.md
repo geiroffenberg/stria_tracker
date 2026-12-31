@@ -22,6 +22,10 @@ The Sampler plays an audio file loaded from storage.
   failed. Successfully loaded samples remain in their slots.
 - Browser controls and closing are disabled while loading. Use the close
   button or Back to leave the browser when idle.
+- Samples must be WAV files: 8/16/24/32-bit PCM or 32-bit float, any sample
+  rate, including files with the extensible WAV header. Stereo is mixed to
+  mono. MP3, OGG, FLAC, M4A, AAC and AIFF files appear in the browser but
+  cannot be loaded yet; convert them to WAV first.
 
 ### Parameters
 

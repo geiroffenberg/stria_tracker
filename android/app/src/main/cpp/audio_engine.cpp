@@ -997,6 +997,8 @@ bool AudioEngine::loadWavMono16OrFloat(const std::string& path, SampleData& outS
         if (std::memcmp(chunkId, "fmt ", 4) == 0 && chunkSize >= 16) {
             const uint8_t* fmt = fileData.data() + pos;
             audioFormat = readLe16(fmt + 0);
+            // WAVE_FORMAT_EXTENSIBLE keeps the real format tag in its SubFormat GUID.
+            if (audioFormat == 0xFFFE && chunkSize >= 40) audioFormat = readLe16(fmt + 24);
             numChannels = readLe16(fmt + 2);
             sampleRate = readLe32(fmt + 4);
             bitsPerSample = readLe16(fmt + 14);
@@ -1034,8 +1036,9 @@ bool AudioEngine::loadWavMono16OrFloat(const std::string& path, SampleData& outS
     const bool fmt_pcm8   = (audioFormat == 1 && bitsPerSample == 8);
     const bool fmt_pcm16  = (audioFormat == 1 && bitsPerSample == 16);
     const bool fmt_pcm24  = (audioFormat == 1 && bitsPerSample == 24);
+    const bool fmt_pcm32  = (audioFormat == 1 && bitsPerSample == 32);
     const bool fmt_float32 = (audioFormat == 3 && bitsPerSample == 32);
-    if (!fmt_pcm8 && !fmt_pcm16 && !fmt_pcm24 && !fmt_float32) {
+    if (!fmt_pcm8 && !fmt_pcm16 && !fmt_pcm24 && !fmt_pcm32 && !fmt_float32) {
         LOGE("Sampler: unsupported WAV format (audioFormat=%d bits=%d) %s",
              audioFormat, bitsPerSample, path.c_str());
         return false;
@@ -1063,6 +1066,9 @@ bool AudioEngine::loadWavMono16OrFloat(const std::string& path, SampleData& outS
                 // Sign-extend from 24 to 32 bits.
                 const int32_t v = (raw & 0x800000) ? (raw | static_cast<int32_t>(0xFF000000)) : raw;
                 sample = static_cast<float>(v) / 8388608.0f;
+            } else if (fmt_pcm32) {
+                const int32_t v = static_cast<int32_t>(readLe32(s));
+                sample = static_cast<float>(v) / 2147483648.0f;
             } else { // float32
                 std::memcpy(&sample, s, sizeof(float));
             }
