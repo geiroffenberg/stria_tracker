@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import '../audio/aiff_to_wav.dart';
 import '../audio/audio_engine.dart';
 import '../audio/wav_encoder.dart';
 import '../audio/wav_format.dart';
@@ -7413,6 +7414,133 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  // ── Sample import: other formats are converted to WAV ────────────────────
+
+  static const MethodChannel _audioFileConverterChannel = MethodChannel(
+    'audio_file_converter',
+  );
+
+  /// Samples that are not WAV keep at most this much audio when loaded.
+  static const int kMaxConvertedSampleSeconds = 30;
+
+  /// Decoded with Android's built-in decoders.
+  static const _kDecodedSampleExts = <String>{
+    '.mp3',
+    '.ogg',
+    '.flac',
+    '.m4a',
+    '.aac',
+  };
+
+  /// Converted in Dart: Android has no AIFF decoder.
+  static const _kAiffSampleExts = <String>{'.aif', '.aiff'};
+
+  /// Converted WAV path -> the file the user picked.
+  final Map<String, String> _convertedSampleSources = {};
+  String? _lastSampleLoadNotice;
+
+  /// Notice from the last sample load, e.g. that a long file was shortened.
+  String? get lastSampleLoadNotice => _lastSampleLoadNotice;
+
+  /// The file the user picked for the sample loaded from [loadedPath].
+  /// Converted samples point back to their original MP3, AIFF, ... file.
+  String? sampleSourcePath(String? loadedPath) =>
+      _convertedSampleSources[loadedPath] ?? loadedPath;
+
+  /// A WAV file the engine can load for [file]. WAV files are used as they
+  /// are. Other formats are converted, keeping the first
+  /// [kMaxConvertedSampleSeconds] seconds. Converted files live in app
+  /// storage and are reused when the same file is loaded again. They are
+  /// never deleted automatically: unsaved songs and recovery snapshots may
+  /// still point at them.
+  Future<({String? path, String? error})> _wavForSample(File file) async {
+    final name = file.path.split(Platform.pathSeparator).last;
+    final dot = name.lastIndexOf('.');
+    final ext = dot > 0 ? name.substring(dot).toLowerCase() : '';
+    final aiff = _kAiffSampleExts.contains(ext);
+    if (!aiff && !_kDecodedSampleExts.contains(ext)) {
+      return (path: file.path, error: null);
+    }
+    try {
+      final stat = file.statSync();
+      final key =
+          '${file.absolute.path}|${stat.size}|'
+          '${stat.modified.millisecondsSinceEpoch}';
+      final stem = String.fromCharCodes(
+        _sanitizeFileStem(name.substring(0, dot)).runes.take(60),
+      );
+      final base = await getApplicationSupportDirectory();
+      final dir = Directory('${base.path}/converted_samples');
+      final out = File('${dir.path}/${stem}_${_fnv1a64Hex(key)}.wav');
+      if (out.existsSync()) return (path: out.path, error: null);
+      dir.createSync(recursive: true);
+      if (aiff) {
+        await AiffToWav.convertFile(
+          file,
+          out,
+          maxSeconds: kMaxConvertedSampleSeconds,
+        );
+      } else {
+        await _audioFileConverterChannel
+            .invokeMethod<void>('convertToWav', {
+              'path': file.path,
+              'outPath': out.path,
+              'maxMs': kMaxConvertedSampleSeconds * 1000,
+            })
+            .timeout(const Duration(seconds: 45));
+      }
+      return (path: out.path, error: null);
+    } on AiffFormatException catch (e) {
+      return (path: null, error: 'Cannot load $name: ${e.message}');
+    } on MissingPluginException {
+      final kind = ext.substring(1).toUpperCase();
+      return (
+        path: null,
+        error:
+            '$kind files cannot be converted on this device. '
+            'Please convert to WAV.',
+      );
+    } on PlatformException catch (e) {
+      return (path: null, error: 'Cannot load $name: ${e.message ?? e.code}');
+    } on TimeoutException {
+      return (path: null, error: 'Converting $name took too long');
+    } on FileSystemException catch (e) {
+      final reason = e.osError?.message ?? e.message;
+      return (path: null, error: 'Cannot convert $name: $reason');
+    }
+  }
+
+  /// Stable 64-bit FNV-1a hash as 16 hex digits.
+  static String _fnv1a64Hex(String text) {
+    var hash = 0xcbf29ce484222325;
+    for (final byte in utf8.encode(text)) {
+      hash = (hash ^ byte) * 0x100000001b3;
+    }
+    String half(int value) => value.toRadixString(16).padLeft(8, '0');
+    return half(hash >>> 32) + half(hash & 0xFFFFFFFF);
+  }
+
+  /// Whether the converted WAV at [path] holds the full
+  /// [kMaxConvertedSampleSeconds], i.e. the original was probably longer.
+  /// Reads the 44-byte header both converters write.
+  static bool _convertedSampleWasCut(String path) {
+    try {
+      final file = File(path).openSync();
+      try {
+        final header = ByteData.sublistView(file.readSync(44));
+        final rate = header.getUint32(24, Endian.little);
+        final frameBytes = header.getUint16(32, Endian.little);
+        final dataBytes = header.getUint32(40, Endian.little);
+        return frameBytes > 0 &&
+            dataBytes ~/ frameBytes >= rate * kMaxConvertedSampleSeconds;
+      } finally {
+        file.closeSync();
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
   static String _unloadableSampleMessage(String path) {
     final name = path.split(Platform.pathSeparator).last;
     final dot = name.lastIndexOf('.');
@@ -7429,6 +7557,7 @@ class AppState extends ChangeNotifier {
     String? displayName,
     int? slot,
   }) async {
+    _lastSampleLoadNotice = null;
     final targetSlot = slot ?? currentInstrumentIndex;
     if (targetSlot < 0 || targetSlot >= instruments.length) {
       return 'Invalid instrument slot';
@@ -7438,20 +7567,41 @@ class AppState extends ChangeNotifier {
       final file = File(path);
       if (!file.existsSync()) return 'File not found';
 
+      final wav = await _wavForSample(file);
+      final wavPath = wav.path;
+      if (wavPath == null) return wav.error;
+      final converted = wavPath != file.path;
+      final name = displayName ?? file.path.split(Platform.pathSeparator).last;
+
       if (_previewSamplerSlot == targetSlot) {
         await stopPreviewCurrentSampler();
       }
 
       final ok = await AudioEngine.instance.setSamplerSample(
         targetSlot,
-        file.path,
+        wavPath,
       );
-      if (!ok) return _unloadableSampleMessage(file.path);
+      if (!ok) {
+        return converted
+            ? 'Cannot load $name after converting it to WAV'
+            : _unloadableSampleMessage(file.path);
+      }
 
       final sp = instrument.sampler;
-      sp.sampleName =
-          displayName ?? file.path.split(Platform.pathSeparator).last;
-      sp.samplePath = file.path;
+      if (converted) {
+        // The sample is WAV now; the name is also used when saving it.
+        final dot = name.lastIndexOf('.');
+        sp.sampleName = '${dot > 0 ? name.substring(0, dot) : name}.wav';
+        _convertedSampleSources[wavPath] = file.path;
+        if (_convertedSampleWasCut(wavPath)) {
+          _lastSampleLoadNotice =
+              'Only the first $kMaxConvertedSampleSeconds seconds of $name '
+              'were loaded.';
+        }
+      } else {
+        sp.sampleName = name;
+      }
+      sp.samplePath = wavPath;
       // Ensure the instrument type is set to sampler when a sample is loaded.
       instrument.type = InstrumentType.sampler;
       notifyListeners();
@@ -7466,6 +7616,7 @@ class AppState extends ChangeNotifier {
   Future<({int loaded, String? error})> loadSamplerSamplesFromPaths(
     List<String> paths,
   ) async {
+    _lastSampleLoadNotice = null;
     if (paths.isEmpty) {
       return (loaded: 0, error: 'No samples selected');
     }
@@ -7484,6 +7635,7 @@ class AppState extends ChangeNotifier {
             'slots available (including the current sampler). Nothing loaded.',
       );
     }
+    final notices = <String>[];
     for (var i = 0; i < paths.length; i++) {
       final slot = targetSlots[i];
       if (i > 0 && instruments[slot].type != InstrumentType.empty) {
@@ -7503,7 +7655,16 @@ class AppState extends ChangeNotifier {
               'Loaded $i of ${paths.length} samples. Stopped at $name: $error',
         );
       }
+      final notice = _lastSampleLoadNotice;
+      if (notice != null) notices.add(notice);
     }
+    _lastSampleLoadNotice = switch (notices.length) {
+      0 => null,
+      1 => notices.single,
+      _ =>
+        '${notices.length} samples were cut to their first '
+            '$kMaxConvertedSampleSeconds seconds.',
+    };
     return (loaded: paths.length, error: null);
   }
 

@@ -1880,7 +1880,14 @@ class _SamplerEditorState extends State<_SamplerEditor>
                           ],
                         ),
                       ),
-                      const Divider(height: 1, color: Color(0xFF1A1A1A)),
+                      // Converting MP3/FLAC/... files can take a moment.
+                      if (browserBusy)
+                        const LinearProgressIndicator(
+                          minHeight: 1,
+                          backgroundColor: Color(0xFF1A1A1A),
+                        )
+                      else
+                        const Divider(height: 1, color: Color(0xFF1A1A1A)),
                       Expanded(
                         child: Builder(
                           builder: (_) {
@@ -1931,10 +1938,12 @@ class _SamplerEditorState extends State<_SamplerEditor>
                                         samplePath,
                                       );
                                       final isLoaded =
-                                          state
-                                              .currentInstrument
-                                              .sampler
-                                              .samplePath ==
+                                          state.sampleSourcePath(
+                                            state
+                                                .currentInstrument
+                                                .sampler
+                                                .samplePath,
+                                          ) ==
                                           samplePath;
                                       final isPlaying =
                                           isLoaded &&
@@ -1982,6 +1991,7 @@ class _SamplerEditorState extends State<_SamplerEditor>
                                                             browserBusy = true,
                                                       );
                                                       String? err;
+                                                      String? notice;
                                                       try {
                                                         if (isPlaying) {
                                                           await state
@@ -1993,6 +2003,8 @@ class _SamplerEditorState extends State<_SamplerEditor>
                                                                 displayName:
                                                                     name,
                                                               );
+                                                          notice = state
+                                                              .lastSampleLoadNotice;
                                                           err ??= await state
                                                               .startPreviewCurrentSampler();
                                                         }
@@ -2009,15 +2021,19 @@ class _SamplerEditorState extends State<_SamplerEditor>
                                                       if (!context.mounted) {
                                                         return;
                                                       }
+                                                      final message =
+                                                          err ?? notice;
                                                       if (!mounted ||
-                                                          err == null) {
+                                                          message == null) {
                                                         return;
                                                       }
                                                       ScaffoldMessenger.of(
                                                         context,
                                                       ).showSnackBar(
                                                         SnackBar(
-                                                          content: Text(err),
+                                                          content: Text(
+                                                            message,
+                                                          ),
                                                           duration:
                                                               const Duration(
                                                                 seconds: 2,
@@ -2059,6 +2075,22 @@ class _SamplerEditorState extends State<_SamplerEditor>
                                                   );
                                                   if (err == null) {
                                                     Navigator.of(ctx).pop();
+                                                    final notice = state
+                                                        .lastSampleLoadNotice;
+                                                    if (notice != null &&
+                                                        mounted) {
+                                                      ScaffoldMessenger.of(
+                                                        this.context,
+                                                      ).showSnackBar(
+                                                        SnackBar(
+                                                          content: Text(notice),
+                                                          duration:
+                                                              const Duration(
+                                                                seconds: 4,
+                                                              ),
+                                                        ),
+                                                      );
+                                                    }
                                                     return;
                                                   }
                                                   ScaffoldMessenger.of(
@@ -2125,16 +2157,22 @@ class _SamplerEditorState extends State<_SamplerEditor>
                                             Navigator.of(ctx).pop();
                                           }
                                           if (!mounted) return;
+                                          final notice = result.error == null
+                                              ? state.lastSampleLoadNotice
+                                              : null;
                                           ScaffoldMessenger.of(
                                             this.context,
                                           ).showSnackBar(
                                             SnackBar(
                                               content: Text(
                                                 result.error ??
-                                                    'Loaded ${result.loaded} samples.',
+                                                    'Loaded ${result.loaded} samples.'
+                                                        '${notice == null ? '' : ' $notice'}',
                                               ),
                                               duration: Duration(
-                                                seconds: result.error == null
+                                                seconds:
+                                                    result.error == null &&
+                                                        notice == null
                                                     ? 2
                                                     : 5,
                                               ),

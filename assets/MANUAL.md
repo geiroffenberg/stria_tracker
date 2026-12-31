@@ -405,10 +405,11 @@ a file error stops the batch and reports the loaded count and failed file.
 Successful loads remain. Closing and browser controls are disabled while
 loading; use Close or Back when idle.
 
-Samples must be WAV files: 8/16/24/32-bit PCM or 32-bit float, any sample
-rate, including files with the extensible WAV header. Stereo is mixed to mono.
-MP3, OGG, FLAC, M4A, AAC and AIFF files appear in the browser but cannot be
-loaded yet; convert them to WAV first.
+WAV files load directly: 8/16/24/32-bit PCM or 32-bit float, any sample rate,
+including files with the extensible WAV header. MP3, OGG, FLAC, M4A, AAC and
+AIFF files are converted to WAV when loaded and keep their first 30 seconds; a
+message says when a longer file was cut. Stereo is mixed to mono. Saving the
+song stores converted samples as WAV files.
 
 #### Parameters
 

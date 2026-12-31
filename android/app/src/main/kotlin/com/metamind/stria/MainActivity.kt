@@ -54,6 +54,37 @@ class MainActivity : FlutterActivity(), AudioManager.OnAudioFocusChangeListener 
 			}
 		}
 
+		// Sample import: converts MP3/OGG/FLAC/M4A/AAC files to WAV.
+		MethodChannel(
+			flutterEngine.dartExecutor.binaryMessenger,
+			"audio_file_converter",
+		).setMethodCallHandler { call, result ->
+			if (call.method != "convertToWav") {
+				result.notImplemented()
+				return@setMethodCallHandler
+			}
+			val path = call.argument<String>("path")
+			val outPath = call.argument<String>("outPath")
+			val maxMs = call.argument<Number>("maxMs")?.toLong()
+			Thread {
+				try {
+					if (path.isNullOrBlank() || outPath.isNullOrBlank() || maxMs == null || maxMs <= 0) {
+						throw IOException("Missing conversion arguments")
+					}
+					val out = File(outPath)
+					if (!out.canonicalPath.startsWith(filesDir.canonicalPath + File.separator)) {
+						throw IOException("Converted samples must stay inside app storage")
+					}
+					AudioFileConverter.convertToWav(path, out, maxMs)
+					runOnUiThread { result.success(null) }
+				} catch (e: Throwable) {
+					android.util.Log.e("TrackerAudio", "Converting audio failed", e)
+					val message = e.message ?: e.javaClass.simpleName
+					runOnUiThread { result.error("convert_failed", message, null) }
+				}
+			}.start()
+		}
+
 		projectStorageChannel = MethodChannel(
 			flutterEngine.dartExecutor.binaryMessenger,
 			"project_storage"
