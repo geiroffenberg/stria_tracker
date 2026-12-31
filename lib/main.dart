@@ -82,76 +82,36 @@ class TrackerApp extends StatefulWidget {
 
 class _TrackerAppState extends State<TrackerApp> with WidgetsBindingObserver {
   final _appState = AppState();
+  Timer? _recoveryTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     paletteNotifier.addListener(_onPaletteChanged);
+    // Keeps unsaved work recoverable even if the app crashes or is killed
+    // while in the foreground. No-op when nothing has changed.
+    _recoveryTimer = Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => unawaited(_appState.snapshotRecovery()),
+    );
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_appState.isExportingAudio) return;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      if (_appState.hasUnsavedChanges) {
-        _showUnsavedChangesDialog();
-      } else {
-        unawaited(_appState.autosaveOnFocusLost());
-      }
+      // Never prompt or quit here: Android may kill the process right after
+      // this callback, so just persist unsaved work and carry on.
+      unawaited(_appState.handleAppBackgrounded());
     }
-  }
-
-  void _showUnsavedChangesDialog() {
-    // Only show dialog if there's a navigator available
-    final navContext = navigatorKey.currentContext;
-    if (navContext == null) {
-      // Fallback: just auto-save if we can't show a dialog
-      unawaited(_appState.autosaveOnFocusLost());
-      return;
-    }
-
-    showDialog<bool>(
-      context: navContext,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: const Text('Unsaved Changes'),
-        content: const Text(
-          'You have unsaved changes. Would you like to save them before closing?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context, false);
-              // Close the app
-              if (Platform.isAndroid) {
-                SystemNavigator.pop();
-              }
-            },
-            child: const Text('Discard'),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(context, true);
-              // Save the song
-              await _appState.saveSong();
-              // Close the app
-              if (Platform.isAndroid) {
-                SystemNavigator.pop();
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
   }
 
   void _onPaletteChanged() => setState(() {});
 
   @override
   void dispose() {
+    _recoveryTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     paletteNotifier.removeListener(_onPaletteChanged);
     AudioEngine.instance.dispose();

@@ -27,9 +27,93 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _maybeShowBetaWelcome(),
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showStartupDialogs());
+  }
+
+  Future<void> _showStartupDialogs() async {
+    await _maybeShowBetaWelcome();
+    await _maybeOfferRecovery();
+  }
+
+  Future<void> _maybeOfferRecovery() async {
+    if (!mounted) return;
+    final state = AppStateScope.of(context);
+    await state.startupDone;
+    final snapshot = state.pendingRecovery;
+    if (!mounted || snapshot == null) return;
+    final restore = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        // Back must not count as a choice: discarding deletes the only copy.
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF1A2A2A),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(6),
+          ),
+          title: Text(
+            'RECOVER UNSAVED WORK?',
+            style: kStyleHeader.copyWith(
+              color: kColAccent,
+              fontSize: 15,
+              letterSpacing: 2,
+            ),
+          ),
+          content: Text(
+            'Stria found unsaved changes to "${snapshot.songName}" from '
+            '${_formatRecoveryTime(snapshot.savedAt)}, probably from the app '
+            'closing before you saved.\n\n'
+            'Restoring does not overwrite your saved project until you save.',
+            style: kStyleBase.copyWith(
+              color: kColHeader,
+              fontSize: 13,
+              height: 1.5,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(
+                'DISCARD',
+                style: kStyleHeader.copyWith(color: kColInactive, fontSize: 14),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(
+                'RESTORE',
+                style: kStyleHeader.copyWith(color: kColAccent, fontSize: 14),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
+    if (restore == true) {
+      final ok = await state.restoreRecovery();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? 'Restored unsaved work on "${snapshot.songName}". '
+                      'Save to keep it.'
+                : 'Could not restore the unsaved work.',
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    } else if (restore == false) {
+      await state.discardRecovery();
+    }
+  }
+
+  String _formatRecoveryTime(DateTime t) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final local = t.toLocal();
+    return '${local.year}-${two(local.month)}-${two(local.day)} '
+        '${two(local.hour)}:${two(local.minute)}';
   }
 
   Future<void> _maybeShowBetaWelcome() async {

@@ -940,6 +940,18 @@ class _SongScreenState extends State<SongScreen> {
     if (newName == null) return; // User cancelled
     final saved = await state.newSongWithName(newName);
     if (!ctx.mounted) return;
+    if (!saved && state.hasUnsavedChanges) {
+      ScaffoldMessenger.of(ctx).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not save "${state.song.name}", so "$newName" was not '
+            'created. Your changes are still here.',
+          ),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+      return;
+    }
     setState(() {
       _editingName = false;
       _clearTimelineSelection(state);
@@ -1441,19 +1453,45 @@ class _SongScreenState extends State<SongScreen> {
     AppState state,
     String name,
   ) async {
+    // Opening replaces the song in memory, so keep the current one first
+    // (same as creating a new song does). If that fails, do not open: the
+    // unsaved edits would be lost. Re-opening the current song is an
+    // intentional "revert to saved", so it skips the save.
+    final reopeningCurrent =
+        name.trim().toLowerCase() == state.song.name.trim().toLowerCase();
+    if (state.hasUnsavedChanges && !reopeningCurrent) {
+      final current = state.song.name;
+      final saved = await state.saveSong();
+      if (!ctx.mounted) return;
+      if (!saved) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Could not save "$current", so "$name" was not opened. '
+              'Your changes are still here.',
+            ),
+            duration: const Duration(seconds: 5),
+          ),
+        );
+        return;
+      }
+    }
     final ok = await state.loadSongByName(name);
     if (!ctx.mounted) return;
     final failReason = state.lastLoadError;
+    final warning = state.lastLoadWarning;
     ScaffoldMessenger.of(ctx).showSnackBar(
       SnackBar(
         content: Text(
           ok
-              ? 'Loaded "$name".'
+              ? warning == null
+                    ? 'Loaded "$name".'
+                    : 'Loaded "$name". $warning'
               : failReason == null || failReason.isEmpty
               ? 'Load failed.'
               : 'Load failed: $failReason',
         ),
-        duration: const Duration(seconds: 4),
+        duration: Duration(seconds: warning == null ? 4 : 8),
       ),
     );
   }

@@ -19,7 +19,14 @@ Use **Song → Save Song** (or the menu icon). The project is written to `projec
 
 ## Loading
 
-Use **Song → Load Song** (menu or save/load panel) to open a scrollable bottom sheet listing all saved projects. Tap a project name to load it. The list shows every subfolder that contains a `project.json` (or legacy `song.json`) file.
+Use **Song → Load Song** (menu or save/load panel) to open a scrollable bottom sheet listing all saved projects. Tap a project name to load it. The list shows every subfolder that contains a `project.json` (or legacy `song.json`) file. If the current song has unsaved changes, it is saved first; if that save fails, the other song is not opened and your changes stay on screen.
+
+## Data Safety
+
+- **Safe saves.** Each save also keeps a private backup copy of the newest save inside Stria's app storage. With a plain project folder the project file is replaced in a single step, so a failed save never leaves a half-written file.
+- **Damaged project file.** If a project's `project.json` cannot be read, Stria loads the backup copy instead and tells you. The song stays marked unsaved until you save it again, which repairs the file.
+- **Recovery after a crash.** Stria keeps a recovery snapshot of unsaved changes in its app storage (not in your project folder) every minute and whenever you leave the app. If the app was closed or killed before you saved, the next launch offers to **Restore** or **Discard** that work. Restoring does not overwrite your saved project until you save.
+- **Leaving the app** never shows a dialog and never closes the app. If **Autosave** is on, the song is also saved at that moment when it has unsaved changes.
 
 ## Project Folder
 

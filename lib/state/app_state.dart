@@ -34,6 +34,19 @@ class CellPosition {
   int get hashCode => Object.hash(row, column);
 }
 
+/// Unsaved work found on disk from a previous session (app killed, crashed or
+/// closed before the song was saved).
+class RecoverySnapshot {
+  final String songName;
+  final DateTime savedAt;
+  final String payload;
+  const RecoverySnapshot({
+    required this.songName,
+    required this.savedAt,
+    required this.payload,
+  });
+}
+
 class CellBoxSelection {
   final int trackIndex;
   final int anchorRow;
@@ -250,7 +263,15 @@ class AppState extends ChangeNotifier {
   final bool _songMutationInProgress = false;
 
   AppState() {
-    _loadAppSettings();
+    _savedPayload = _buildProjectPayload();
+    unawaited(_start());
+  }
+
+  Future<void> _start() async {
+    await _loadAppSettings();
+    await _loadRecoveryOffer();
+    _notifyListenersSafe();
+    if (!_startupDone.isCompleted) _startupDone.complete();
   }
 
   SongModel song = SongModel.initial();
@@ -357,6 +378,21 @@ class AppState extends ChangeNotifier {
 
   int _songStateVersion = 0;
   int _lastSavedSongStateVersion = 0;
+
+  // Exact project JSON of the last state known to be on disk (saved or
+  // loaded). Unsaved-change detection compares the live state against it, so
+  // every kind of edit (notes, instruments, mixer, BPM...) is covered
+  // without needing a hook in each mutator.
+  String? _savedPayload;
+  RecoverySnapshot? _pendingRecovery;
+  // True while a loaded/restored project is being swapped into the live
+  // state (sampler and effect setup is async). Saves and snapshots wait it
+  // out so they never write a mix of the old and new song.
+  bool _projectSwapInProgress = false;
+  final Completer<void> _startupDone = Completer<void>();
+  Future<bool> _saveChain = Future.value(true);
+  Future<void> _recoveryChain = Future.value();
+  String? _lastLoadWarning;
 
   int _currentPatternIndex = 0;
   int _currentTrackIndex = 0;
@@ -563,6 +599,18 @@ class AppState extends ChangeNotifier {
   String? get projectRootFolder => _projectRootFolder;
   String? get projectRootTreeUri => _projectRootTreeUri;
   String? get lastLoadError => _lastLoadError;
+
+  /// Non-fatal notice from the last successful load (e.g. the project file
+  /// was damaged and the backup copy was used instead).
+  String? get lastLoadWarning => _lastLoadWarning;
+
+  /// Unsaved work found from a previous session that the user has not yet
+  /// accepted or discarded. Never overwritten or deleted while pending.
+  RecoverySnapshot? get pendingRecovery => _pendingRecovery;
+
+  /// Completes once saved settings, the last open song and any recovery
+  /// snapshot have been loaded.
+  Future<void> get startupDone => _startupDone.future;
   bool get hasProjectRootFolder =>
       (_projectRootFolder != null && _projectRootFolder!.isNotEmpty) ||
       (_projectRootTreeUri != null && _projectRootTreeUri!.isNotEmpty);
@@ -570,7 +618,11 @@ class AppState extends ChangeNotifier {
   bool get masterLimiterEnabled => _masterLimiterEnabled;
   bool get stabilityModeEnabled => _stabilityModeEnabled;
   int get songStateVersion => _songStateVersion;
-  bool get hasUnsavedChanges => _songStateVersion != _lastSavedSongStateVersion;
+  bool get hasUnsavedChanges => _differsFromSaved(_buildProjectPayload());
+
+  bool _differsFromSaved(String payload) =>
+      _songStateVersion != _lastSavedSongStateVersion ||
+      _savedPayload != payload;
   List<List<bool>> get trackInsertOccupied => _trackInsertOccupied;
   List<List<String?>> get trackInsertEffectNames => _trackInsertEffectNames;
   Map<String, dynamic> get insertSnapshot => _insertSnapshot;
@@ -8931,15 +8983,27 @@ class AppState extends ChangeNotifier {
     if (_disposed) return;
     if (!_autosaveEnabled) return;
     if (!hasProjectRootFolder) return;
+    if (!hasUnsavedChanges) return;
     await saveSong();
   }
 
-  /// Called when the app loses focus. Silently saves if autosave is enabled.
+  /// Called when the app loses focus. Silently saves if autosave is enabled
+  /// and there is something to save.
   Future<void> autosaveOnFocusLost() async {
     if (isExportingAudio) return;
     if (!_autosaveEnabled) return;
     if (!hasProjectRootFolder) return;
+    if (!hasUnsavedChanges) return;
     await saveSong();
+  }
+
+  /// Called when the app goes to the background. Always keeps a recovery
+  /// snapshot of unsaved work first (cheap and safe: the project file is not
+  /// touched), then lets autosave write the real project if it is enabled.
+  Future<void> handleAppBackgrounded() async {
+    if (_disposed) return;
+    await snapshotRecovery();
+    await autosaveOnFocusLost();
   }
 
   Future<Directory> _projectDirForName(String name) async {
@@ -9270,9 +9334,13 @@ class AppState extends ChangeNotifier {
   }
 
   /// Save current song then reset to a blank new song with the specified name.
+  /// If there are unsaved changes and saving them fails, nothing is reset and
+  /// false is returned, so the work stays on screen.
   Future<bool> newSongWithName(String name) async {
     if (_playingSongPlan || _songPlanStarting) stop();
+    final hadChanges = hasUnsavedChanges;
     final saved = await saveSong();
+    if (!saved && hadChanges) return false;
     await _clearInsertEffectsInEngine();
     song = SongModel(name: name);
     for (var i = 0; i < instruments.length; i++) {
@@ -9288,14 +9356,18 @@ class AppState extends ChangeNotifier {
     _selectedRowEnd = null;
     _songStateVersion++;
     _lastSavedSongStateVersion = _songStateVersion;
+    _savedPayload = _buildProjectPayload();
     _notifyListenersSafe();
     return saved;
   }
 
-  /// Save current song then reset to a blank new song.
+  /// Save current song then reset to a blank new song. Like
+  /// [newSongWithName], does nothing if unsaved changes cannot be saved.
   Future<bool> newSong() async {
     if (_playingSongPlan || _songPlanStarting) stop();
+    final hadChanges = hasUnsavedChanges;
     final saved = await saveSong();
+    if (!saved && hadChanges) return false;
     await _clearInsertEffectsInEngine();
     song = SongModel.initial();
     for (var i = 0; i < instruments.length; i++) {
@@ -9311,12 +9383,51 @@ class AppState extends ChangeNotifier {
     _selectedRowEnd = null;
     _songStateVersion++;
     _lastSavedSongStateVersion = _songStateVersion;
+    _savedPayload = _buildProjectPayload();
     _notifyListenersSafe();
     return saved;
   }
 
   /// Save to disk using song.name as the filename. Overwrites existing.
-  Future<bool> saveSong() async {
+  ///
+  /// Saves are serialized so two overlapping saves (autosave, manual save,
+  /// app pause) can never interleave their writes.
+  Future<bool> saveSong() {
+    final run = _saveChain.then((_) => _saveSongNow());
+    _saveChain = run;
+    return run;
+  }
+
+  /// The exact JSON written to the project file. For SAF projects
+  /// samplePath is kept as the full local cache path in memory (so waveform
+  /// display works), but the JSON stores only the bare filename so the file
+  /// can be re-read from SAF on reload. A recovery snapshot keeps the local
+  /// path ([keepLocalSamplePaths]) because samples added since the last save
+  /// have not been copied into the SAF folder yet.
+  String _buildProjectPayload({bool keepLocalSamplePaths = false}) {
+    final instrumentsJson = instruments.map((ins) {
+      final j = ins.toJson();
+      if (_usesProjectTreeStorage &&
+          !keepLocalSamplePaths &&
+          ins.type == InstrumentType.sampler &&
+          ins.sampler.sampleName != null &&
+          ins.sampler.sampleName!.isNotEmpty) {
+        final sampler = Map<String, dynamic>.from(
+          j['sampler'] as Map<String, dynamic>? ?? {},
+        );
+        sampler['samplePath'] = ins.sampler.sampleName;
+        j['sampler'] = sampler;
+      }
+      return j;
+    }).toList();
+    return jsonEncode({
+      'song': song.toJson(),
+      'instruments': instrumentsJson,
+      'inserts': _insertSnapshot,
+    });
+  }
+
+  Future<bool> _saveSongNow() async {
     try {
       // Keep app-managed local copies of used sampler files for this song.
       await _persistSamplerAssetsForSong();
@@ -9339,32 +9450,22 @@ class AppState extends ChangeNotifier {
         }
       }
 
-      // For SAF projects, samplePath is kept as the full local cache path
-      // in memory (so waveform display works), but the JSON must store only
-      // the bare filename so the file can be re-read from SAF on reload.
-      final instrumentsJson = instruments.map((ins) {
-        final j = ins.toJson();
-        if (_usesProjectTreeStorage &&
-            ins.type == InstrumentType.sampler &&
-            ins.sampler.sampleName != null &&
-            ins.sampler.sampleName!.isNotEmpty) {
-          final sampler = Map<String, dynamic>.from(
-            j['sampler'] as Map<String, dynamic>? ?? {},
-          );
-          sampler['samplePath'] = ins.sampler.sampleName;
-          j['sampler'] = sampler;
-        }
-        return j;
-      }).toList();
-      final payload = jsonEncode({
-        'song': song.toJson(),
-        'instruments': instrumentsJson,
-        'inserts': _insertSnapshot,
-      });
+      // Never snapshot a half-swapped project (see _applyProject).
+      if (_projectSwapInProgress) return false;
+
+      // Edits made while the write is in flight must stay "unsaved", so
+      // remember exactly which version, name and payload are being written.
+      final versionAtSave = _songStateVersion;
+      final songName = song.name;
+      final payload = _buildProjectPayload();
+      final slug = _slugify(songName);
+      final folderName = slug.isEmpty ? 'untitled' : slug;
+
+      // Private copy of the newest save, used if the project file is ever
+      // found damaged (e.g. a write cut short by a crash or full storage).
+      await _writeBackupCopy(folderName, payload);
 
       if (_usesProjectTreeStorage) {
-        final slug = _slugify(song.name);
-        final folderName = slug.isEmpty ? 'untitled' : slug;
         final ok = await _projectStorageChannel.invokeMethod<bool>(
           'writeProjectFile',
           {
@@ -9373,21 +9474,169 @@ class AppState extends ChangeNotifier {
             'text': payload,
           },
         );
-        if (ok == true) {
-          _lastSavedSongStateVersion = _songStateVersion;
-          unawaited(_saveAppSettings());
-        }
-        return ok == true;
+        if (ok != true) return false;
+      } else {
+        await _writeFileAtomically(await _songFile(songName), payload);
       }
 
-      await (await _songFile(song.name)).writeAsString(payload);
-      _lastSavedSongStateVersion = _songStateVersion;
+      _lastSavedSongStateVersion = versionAtSave;
+      _savedPayload = payload;
       // Update last-open tracking (non-blocking).
+      unawaited(_saveAppSettings());
+      unawaited(_clearRecovery());
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ── Data safety helpers ──────────────────────────────────────────────────
+
+  /// Writes [text] to a temp file next to [target], flushes it, then renames
+  /// it over [target]. The rename is atomic, so [target] is always either the
+  /// complete old file or the complete new one — never a truncated mix.
+  Future<void> _writeFileAtomically(File target, String text) async {
+    final tmp = File('${target.path}.tmp');
+    try {
+      await target.parent.create(recursive: true);
+      await tmp.writeAsString(text, flush: true);
+      await tmp.rename(target.path);
+    } catch (_) {
+      try {
+        if (tmp.existsSync()) tmp.deleteSync();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  /// App-private file (never inside the user's project folder).
+  Future<File> _safetyFile(String dir, String name) async {
+    final base = await getApplicationSupportDirectory();
+    final sep = Platform.pathSeparator;
+    return File('${base.path}$sep$dir$sep$name');
+  }
+
+  Future<File> _backupFile(String folderName) =>
+      _safetyFile(
+        'project_backups',
+        '${_sanitizeFileStem(folderName).toLowerCase()}.json',
+      );
+
+  Future<void> _writeBackupCopy(String folderName, String payload) async {
+    try {
+      await _writeFileAtomically(await _backupFile(folderName), payload);
+    } catch (_) {
+      // Non-fatal: the backup is a safety net, not part of the save.
+    }
+  }
+
+  Future<String?> _readBackupCopy(String folderName) async {
+    try {
+      final file = await _backupFile(folderName);
+      return file.existsSync() ? await file.readAsString() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<File> _recoveryFile() => _safetyFile('recovery', 'recovery.json');
+
+  /// Writes a recovery snapshot of unsaved work (or removes it when there is
+  /// nothing unsaved). Never touches the project file and never throws, so it
+  /// is safe to call from timers and lifecycle callbacks.
+  Future<void> snapshotRecovery() {
+    final run = _recoveryChain.then((_) => _writeRecoveryNow());
+    _recoveryChain = run;
+    return run;
+  }
+
+  Future<void> _writeRecoveryNow() async {
+    // An unanswered offer from a previous session is the only copy of that
+    // work; do not overwrite or delete it (nor before it has been looked for).
+    if (_disposed || _pendingRecovery != null || !_startupDone.isCompleted) {
+      return;
+    }
+    try {
+      final file = await _recoveryFile();
+      if (_projectSwapInProgress) return;
+      final payload = _buildProjectPayload();
+      if (!_differsFromSaved(payload)) {
+        if (file.existsSync()) file.deleteSync();
+        return;
+      }
+      await _writeFileAtomically(
+        file,
+        jsonEncode({
+          'songName': song.name,
+          'savedAt': DateTime.now().toIso8601String(),
+          'payload': _usesProjectTreeStorage
+              ? _buildProjectPayload(keepLocalSamplePaths: true)
+              : payload,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _clearRecovery() async {
+    if (_pendingRecovery != null || !_startupDone.isCompleted) return;
+    await _deleteRecoveryFile();
+  }
+
+  Future<void> _deleteRecoveryFile() async {
+    try {
+      final file = await _recoveryFile();
+      if (file.existsSync()) file.deleteSync();
+    } catch (_) {}
+  }
+
+  /// Looks for a recovery snapshot left by a previous session that differs
+  /// from the state that was just loaded.
+  Future<void> _loadRecoveryOffer() async {
+    if (_disposed) return;
+    try {
+      final file = await _recoveryFile();
+      if (!file.existsSync()) return;
+      final j = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final payload = j['payload'] as String?;
+      if (payload == null || _decodeSongPayload(payload) == null) return;
+      if (payload == _buildProjectPayload(keepLocalSamplePaths: true)) {
+        await _deleteRecoveryFile();
+        return;
+      }
+      _pendingRecovery = RecoverySnapshot(
+        songName: (j['songName'] as String?) ?? 'Untitled',
+        savedAt: DateTime.tryParse(j['savedAt'] as String? ?? '') ??
+            DateTime.now(),
+        payload: payload,
+      );
+    } catch (_) {}
+  }
+
+  /// Replaces the current song with the pending recovery snapshot. The
+  /// restored song counts as unsaved until the user saves it.
+  Future<bool> restoreRecovery() async {
+    final snapshot = _pendingRecovery;
+    if (snapshot == null) return false;
+    if (_playingSongPlan || _songPlanStarting) stop();
+    try {
+      final decoded = _decodeSongPayload(snapshot.payload);
+      if (decoded == null) return false;
+      await _applyProject(decoded, snapshot.payload);
+      _pendingRecovery = null;
+      _songStateVersion++;
+      _notifyListenersSafe();
       unawaited(_saveAppSettings());
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  /// Throws away the pending recovery snapshot.
+  Future<void> discardRecovery() async {
+    _pendingRecovery = null;
+    await _deleteRecoveryFile();
+    _notifyListenersSafe();
   }
 
   Future<List<File>> _listProjectFiles() async {
@@ -9546,6 +9795,7 @@ class AppState extends ChangeNotifier {
     if (_playingSongPlan || _songPlanStarting) stop();
     try {
       _lastLoadError = null;
+      _lastLoadWarning = null;
       ({String folderName, String source, bool isUri})? selected;
       String? selectedRaw;
 
@@ -9565,6 +9815,7 @@ class AppState extends ChangeNotifier {
         // Fallback path: scan every project and match by embedded song name
         // OR by folder name. This keeps older/migrated projects loadable.
         final wanted = name.trim().toLowerCase();
+        final wantedSlug = _slugify(name).isEmpty ? 'untitled' : _slugify(name);
         final candidates = await _listProjectEntries();
         for (final candidate in candidates) {
           final folderName = candidate.folderName.trim().toLowerCase();
@@ -9575,7 +9826,15 @@ class AppState extends ChangeNotifier {
           }
           try {
             final raw = await _readProjectEntryRaw(candidate);
-            if (raw == null || raw.isEmpty) continue;
+            if (raw == null || raw.isEmpty) {
+              // An empty file cannot name itself; the slug folder still can,
+              // and the backup copy may be able to restore it.
+              if (folderName == wantedSlug) {
+                selected = candidate;
+                break;
+              }
+              continue;
+            }
             final decoded = _decodeSongPayload(raw);
             final embedded = decoded?.song.name.trim().toLowerCase();
             if (embedded == wanted) {
@@ -9584,7 +9843,12 @@ class AppState extends ChangeNotifier {
               break;
             }
           } catch (_) {
-            // Keep scanning other candidates.
+            // Damaged file: still match it by its slug folder so the backup
+            // copy can be used. Otherwise keep scanning other candidates.
+            if (folderName == wantedSlug) {
+              selected = candidate;
+              break;
+            }
           }
         }
       }
@@ -9593,96 +9857,34 @@ class AppState extends ChangeNotifier {
         _lastLoadError = 'Project file not found for "$name".';
         return false;
       }
-      await _clearInsertEffectsInEngine();
-      final raw = selectedRaw ?? await _readProjectEntryRaw(selected);
-      if (raw == null || raw.isEmpty) {
-        _lastLoadError = 'Project file is empty for "$name".';
-        return false;
-      }
-      final decoded = _decodeSongPayload(raw);
+      var raw = selectedRaw ?? await _readProjectEntryRaw(selected);
+      var decoded = _tryDecodeSongPayload(raw);
       if (decoded == null) {
-        _lastLoadError = 'Unsupported project format in ${selected.source}';
-        return false;
-      }
-
-      final loadedSong = decoded.song;
-      final loadedInstruments = decoded.instruments;
-      song = loadedSong;
-      for (var i = 0; i < instruments.length; i++) {
-        instruments[i] = InstrumentModel.empty(i + 1);
-      }
-      for (
-        var i = 0;
-        i < instruments.length && i < loadedInstruments.length;
-        i++
-      ) {
-        instruments[i] = loadedInstruments[i];
-      }
-      for (var i = 0; i < instruments.length; i++) {
-        final ins = instruments[i];
-        if (ins.type == InstrumentType.sampler) {
-          try {
-            // Resolve bare filenames (SAF-relative or filesystem-relative)
-            // to a usable local path before passing to the audio engine.
-            final resolved = await _resolveSamplePath(
-              ins.sampler.samplePath,
-              loadedSong.name,
-            );
-            ins.sampler.samplePath = resolved;
-            final ok = await AudioEngine.instance.setSamplerSample(i, resolved);
-            if (!ok) {
-              // Keep loading the song even if a sampler file is unavailable.
-              // Clear samplePath (file missing) but keep sampleName so the UI
-              // can show which sample needs to be relinked via the BROWSE button.
-              ins.sampler.samplePath = null;
-              await AudioEngine.instance.setSamplerSample(i, null);
-            }
-          } catch (_) {
-            // Non-fatal: project data can still be loaded without the sample.
-            ins.sampler.samplePath = null;
-            await AudioEngine.instance.setSamplerSample(i, null);
-          }
+        // The project file is empty, truncated or otherwise unreadable: fall
+        // back to the private copy kept from the newest save.
+        final backupRaw = await _readBackupCopy(selected.folderName);
+        final backupDecoded = _tryDecodeSongPayload(backupRaw);
+        if (backupRaw == null || backupDecoded == null) {
+          _lastLoadError = raw == null || raw.isEmpty
+              ? 'Project file is empty for "$name".'
+              : 'Project file is damaged or in an unsupported format '
+                    '(${selected.source}).';
+          return false;
         }
+        raw = backupRaw;
+        decoded = backupDecoded;
+        _lastLoadWarning =
+            'The project file was damaged; loaded the backup copy of your '
+            'last save. Save to repair it.';
       }
 
-      // Re-apply stretch settings to the audio engine for all loaded samplers.
-      // (setSamplerSample() reinitializes the sampler slot and clears stretch buffers.)
-      for (var i = 0; i < instruments.length; i++) {
-        final ins = instruments[i];
-        if (ins.type == InstrumentType.sampler &&
-            ins.sampler.stretchEnabled &&
-            ins.sampler.samplePath != null) {
-          await AudioEngine.instance.updateStretch(
-            slot: i,
-            enabled: ins.sampler.stretchEnabled,
-            beats: ins.sampler.stretchBeats,
-            bpm: bpm,
-            preservePitch: ins.sampler.stretchPreservePitch,
-          );
-        }
-      }
-
-      _resetSongScopedState();
-
-      // Restore insert snapshot from the loaded JSON (reset cleared it).
-      try {
-        final fullJson = jsonDecode(raw) as Map<String, dynamic>;
-        _insertSnapshot = (fullJson['inserts'] as Map<String, dynamic>?) ?? {};
-      } catch (_) {
-        _insertSnapshot = {};
-      }
-      await _applyInsertSnapshotToEngine();
-      _queueCurrentMixerSnapshotToEngine();
-
-      _currentPatternIndex = 0;
-      _currentTrackIndex = 0;
-      _currentInstrumentIndex = 0;
-      _currentArrangementSlotIndex = 0;
-      selectedCell = null;
-      _selectedRowStart = null;
-      _selectedRowEnd = null;
+      await _applyProject(decoded, raw!);
       _songStateVersion++;
       _lastSavedSongStateVersion = _songStateVersion;
+      _savedPayload = _buildProjectPayload();
+      // A project loaded from its backup stays "unsaved" until it has been
+      // written back over the damaged file.
+      if (_lastLoadWarning != null) _songStateVersion++;
       _notifyListenersSafe();
       // Track this as the last open song (non-blocking).
       unawaited(_saveAppSettings());
@@ -9691,6 +9893,113 @@ class AppState extends ChangeNotifier {
       _lastLoadError = e.toString();
       return false;
     }
+  }
+
+  ({SongModel song, List<InstrumentModel> instruments})?
+  _tryDecodeSongPayload(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return _decodeSongPayload(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Replaces the live song, instruments, samplers and insert effects with a
+  /// decoded project. Does not touch the saved/unsaved bookkeeping.
+  Future<void> _applyProject(
+    ({SongModel song, List<InstrumentModel> instruments}) decoded,
+    String raw,
+  ) async {
+    _projectSwapInProgress = true;
+    try {
+      await _applyProjectNow(decoded, raw);
+    } finally {
+      _projectSwapInProgress = false;
+    }
+  }
+
+  Future<void> _applyProjectNow(
+    ({SongModel song, List<InstrumentModel> instruments}) decoded,
+    String raw,
+  ) async {
+    await _clearInsertEffectsInEngine();
+    final loadedSong = decoded.song;
+    final loadedInstruments = decoded.instruments;
+    song = loadedSong;
+    for (var i = 0; i < instruments.length; i++) {
+      instruments[i] = InstrumentModel.empty(i + 1);
+    }
+    for (
+      var i = 0;
+      i < instruments.length && i < loadedInstruments.length;
+      i++
+    ) {
+      instruments[i] = loadedInstruments[i];
+    }
+    for (var i = 0; i < instruments.length; i++) {
+      final ins = instruments[i];
+      if (ins.type == InstrumentType.sampler) {
+        try {
+          // Resolve bare filenames (SAF-relative or filesystem-relative)
+          // to a usable local path before passing to the audio engine.
+          final resolved = await _resolveSamplePath(
+            ins.sampler.samplePath,
+            loadedSong.name,
+          );
+          ins.sampler.samplePath = resolved;
+          final ok = await AudioEngine.instance.setSamplerSample(i, resolved);
+          if (!ok) {
+            // Keep loading the song even if a sampler file is unavailable.
+            // Clear samplePath (file missing) but keep sampleName so the UI
+            // can show which sample needs to be relinked via the BROWSE button.
+            ins.sampler.samplePath = null;
+            await AudioEngine.instance.setSamplerSample(i, null);
+          }
+        } catch (_) {
+          // Non-fatal: project data can still be loaded without the sample.
+          ins.sampler.samplePath = null;
+          await AudioEngine.instance.setSamplerSample(i, null);
+        }
+      }
+    }
+
+    // Re-apply stretch settings to the audio engine for all loaded samplers.
+    // (setSamplerSample() reinitializes the sampler slot and clears stretch buffers.)
+    for (var i = 0; i < instruments.length; i++) {
+      final ins = instruments[i];
+      if (ins.type == InstrumentType.sampler &&
+          ins.sampler.stretchEnabled &&
+          ins.sampler.samplePath != null) {
+        await AudioEngine.instance.updateStretch(
+          slot: i,
+          enabled: ins.sampler.stretchEnabled,
+          beats: ins.sampler.stretchBeats,
+          bpm: bpm,
+          preservePitch: ins.sampler.stretchPreservePitch,
+        );
+      }
+    }
+
+    _resetSongScopedState();
+
+    // Restore insert snapshot from the loaded JSON (reset cleared it).
+    try {
+      final fullJson = jsonDecode(raw) as Map<String, dynamic>;
+      _insertSnapshot = (fullJson['inserts'] as Map<String, dynamic>?) ?? {};
+    } catch (_) {
+      _insertSnapshot = {};
+    }
+    await _applyInsertSnapshotToEngine();
+    _queueCurrentMixerSnapshotToEngine();
+
+    _currentPatternIndex = 0;
+    _currentTrackIndex = 0;
+    _currentInstrumentIndex = 0;
+    _currentArrangementSlotIndex = 0;
+    selectedCell = null;
+    _selectedRowStart = null;
+    _selectedRowEnd = null;
   }
 
   @override
