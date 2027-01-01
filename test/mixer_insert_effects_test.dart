@@ -7,6 +7,7 @@ import 'package:stria/audio/audio_engine.dart';
 import 'package:stria/audio/delay_sync.dart';
 import 'package:stria/models/cell.dart';
 import 'package:stria/models/pattern_model.dart';
+import 'package:stria/models/track_model.dart';
 import 'package:stria/screens/mixer_screen.dart';
 import 'package:stria/state/app_state.dart';
 
@@ -412,6 +413,92 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets('send window sets parallel send amounts live and closes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final state = AppState();
+    addTearDown(state.dispose);
+    state.currentPattern.tracks[1].sendChannel = 15;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppStateScope(
+          state: state,
+          child: const Scaffold(body: MixerScreen()),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('MST').first);
+    await tester.pumpAndSettle();
+    final sliders = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byType(Slider),
+    );
+    expect(sliders, findsNWidgets(3));
+    tester.widget<Slider>(sliders.at(2)).onChanged!(0.5);
+    await tester.pump();
+    expect(find.text('50%'), findsOneWidget);
+    final levels =
+        (calls.lastWhere((c) => c.method == 'setSendLevels').arguments as List)
+            .cast<double>();
+    expect(levels.length, 48);
+    expect(levels[2], 0.5);
+    expect(levels.where((v) => v != 0), hasLength(1));
+    await tester.tap(find.text('CLOSE'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(state.currentPattern.tracks[0].sendChannel, 0);
+    expect(find.text('MST +S'), findsOneWidget);
+
+    // A track routed in full to CH15 cannot also send part of it there.
+    await tester.tap(find.text('CH 15'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(sliders.at(1)).onChanged, isNull);
+    expect(find.text('OUT'), findsOneWidget);
+    await tester.tap(find.text('CLOSE'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('send amounts are saved, copied and old songs load without sends', () {
+    final state = AppState();
+    addTearDown(state.dispose);
+    state.song.patterns.add(PatternModel(name: 'Second'));
+    state.setTrackSendLevel(0, 0, 0.25);
+    state.setTrackSendLevel(0, 2, 7);
+    state.setTrackSendLevel(15, 2, 1); // CH16 cannot send to itself.
+    for (final pattern in state.song.patterns) {
+      expect(pattern.tracks[0].sendLevels, [0.25, 0.0, 1.0]);
+      expect(pattern.tracks[15].sendLevels, [0.0, 0.0, 0.0]);
+    }
+    expect(state.isSendBus(13), isTrue);
+    expect(state.isSendBus(14), isFalse);
+
+    final json = state.currentPattern.tracks[0].toJson();
+    expect(TrackModel.fromJson(json).sendLevels, [0.25, 0.0, 1.0]);
+    expect(
+      state.currentPattern.tracks[1].toJson().containsKey('sends'),
+      isFalse,
+    );
+    final old = Map<String, dynamic>.of(json)..remove('sends');
+    expect(TrackModel.fromJson(old).sendLevels, [0.0, 0.0, 0.0]);
+    expect(
+      TrackModel.fromJson({
+        ...json,
+        'sends': [2, 'x', -1],
+      }).sendLevels,
+      [1.0, 0.0, 0.0],
+    );
+    expect(
+      state.currentPattern.copyWithName('Copy').tracks[0].sendLevels,
+      [0.25, 0.0, 1.0],
+    );
+  });
 
   for (final onMaster in [false, true]) {
     testWidgets('Phaser ${onMaster ? "master" : "track"} editing and snapshot', (

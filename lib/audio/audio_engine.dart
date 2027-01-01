@@ -294,6 +294,13 @@ class AudioEngine {
     await _channel.invokeMethod('setSendRouting', routingPerTrack);
   }
 
+  /// Set the mixer send amounts to the return channels 14-16. [levels] holds
+  /// three values (0..1) per track, track-major.
+  Future<void> setSendLevels(List<double> levels) async {
+    if (!_initialised) return;
+    await _channel.invokeMethod('setSendLevels', levels);
+  }
+
   /// Stop capturing and return the captured interleaved stereo float samples
   /// and the stream sample rate. Returns null samples on failure.
   Future<({List<double> samples, int sampleRate})> stopExportTap() async {

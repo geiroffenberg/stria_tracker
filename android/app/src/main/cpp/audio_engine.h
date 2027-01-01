@@ -829,6 +829,13 @@ public:
     /// 0 = route to master, 1-16 = route audio into that channel's bus (1-based).
     void setSendRouting(const std::vector<int>& routing);
 
+    /// Mixer send amounts to the return channels 14-16. [levels] holds
+    /// kReturnSends values (0..1) per track, track-major. These are PARALLEL
+    /// sends; an active SN1/SN2/SN3 command overrides the same channel.
+    void setSendLevels(const std::vector<float>& levels);
+    static constexpr int kReturnSends = 3;
+    static constexpr int kFirstReturnChannel = 14; // 1-based
+
     /// Return packed stereo peak meter values as linear amplitudes.
     /// Layout: [track0L..track15L, track0R..track15R, masterL, masterR].
     std::array<float, kMaxVoices * 2 + 2> getMeterValues() const;
@@ -960,6 +967,11 @@ private:
     // (1-based); percent is 0-99.
     std::array<int, kMaxVoices>      mTrackAuxSendDest{};
     std::array<int, kMaxVoices>      mTrackAuxSendPercent{};
+    // Mixer send amounts (0..1) to channels 14/15/16, per track.
+    std::array<std::array<float, kReturnSends>, kMaxVoices> mTrackSendLevel{};
+    // Pre-allocated copy of a return channel's own voices during routing.
+    std::array<std::vector<float>, kMaxVoices> mSavedBusL;
+    std::array<std::vector<float>, kMaxVoices> mSavedBusR;
     // Per-track bus-level mixer state (applied in routing pass, set via MixerCommandEvent)
     float mTrackVolume[kMaxVoices]; // 0..1, 1.0 = unity
     bool  mTrackMute[kMaxVoices];   // true = silenced
@@ -1000,6 +1012,8 @@ private:
     void queueMixerCommandsLocked(const std::vector<int>& data);
     void queueInsertFxCommandsLocked(const std::vector<int>& data);
     void queueSendRoutingCommandsLocked(const std::vector<int>& data);
+    /// Effective mixer send (0..1) from [track] to return channel 14+k.
+    float mixerSendLevel(int track, int k) const;
     void applyPitchRampsLocked(const std::vector<int>& data);
     void applyQueuedPlaybackRowLocked(const QueuedPlaybackRow& row);
     bool primeNextQueuedPlaybackRowLocked();

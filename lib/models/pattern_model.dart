@@ -179,6 +179,7 @@ class PatternModel {
                 mixerMute: t.mixerMute,
                 mixerSolo: t.mixerSolo,
                 sendChannel: t.sendChannel,
+                sendLevels: List.of(t.sendLevels),
                 cells: t.cells.map((c) => c.copy()).toList(),
               ))
           .toList(),

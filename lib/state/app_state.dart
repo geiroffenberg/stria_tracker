@@ -2212,6 +2212,8 @@ class AppState extends ChangeNotifier {
     for (int i = 0; i < tracks.length; i++) {
       if (i == trackIndex) continue;
       if (tracks[i].sendChannel == trackIndex + 1) return true;
+      final k = kReturnChannels.indexOf(trackIndex + 1);
+      if (k >= 0 && tracks[i].sendLevels[k] > 0) return true;
     }
     return false;
   }
@@ -2238,6 +2240,7 @@ class AppState extends ChangeNotifier {
     final count = math.min(sourceTracks.length, targetPattern.tracks.length);
     for (int i = 0; i < count; i++) {
       targetPattern.tracks[i].sendChannel = sourceTracks[i].sendChannel;
+      targetPattern.tracks[i].sendLevels = List.of(sourceTracks[i].sendLevels);
     }
   }
 
@@ -2245,6 +2248,28 @@ class AppState extends ChangeNotifier {
     final tracks = currentPattern.tracks;
     final routing = List.generate(tracks.length, (i) => tracks[i].sendChannel);
     AudioEngine.instance.setSendRouting(routing);
+    AudioEngine.instance.setSendLevels(_buildSendLevels());
+  }
+
+  /// Mixer send amounts for the engine: three values per track (CH14-16).
+  List<double> _buildSendLevels() => [
+    for (final track in currentPattern.tracks) ...track.sendLevels,
+  ];
+
+  /// Parallel send amount (0..1) from [trackIndex] to return channel
+  /// kReturnChannels[[sendIdx]]. Project-wide, like the output routing.
+  void setTrackSendLevel(int trackIndex, int sendIdx, double level) {
+    if (trackIndex < 0 || trackIndex >= currentPattern.tracks.length) return;
+    if (sendIdx < 0 || sendIdx >= kReturnChannels.length) return;
+    if (kReturnChannels[sendIdx] == trackIndex + 1) return;
+    final v = level.isFinite ? level.clamp(0.0, 1.0) : 0.0;
+    for (final pattern in song.patterns) {
+      if (trackIndex < pattern.tracks.length) {
+        pattern.tracks[trackIndex].sendLevels[sendIdx] = v;
+      }
+    }
+    AudioEngine.instance.setSendLevels(_buildSendLevels());
+    notifyListeners();
   }
 
   /// Build the static full-reroute send array (mixer-screen "send channel"
@@ -5034,6 +5059,12 @@ class AppState extends ChangeNotifier {
     for (var t = 0; t < tracks.length; t++) {
       final dest = tracks[t].sendChannel;
       if (dest > 0 && dest <= tracks.length) destinations[t].add(dest - 1);
+      for (var k = 0; k < kReturnChannels.length; k++) {
+        final ret = kReturnChannels[k] - 1;
+        if (tracks[t].sendLevels[k] > 0 && ret != t && ret < tracks.length) {
+          destinations[t].add(ret);
+        }
+      }
     }
     // Match song playback: the first empty pattern ends the arrangement.
     // Keep any musical data conservatively; do not threshold quiet audio.
@@ -5154,6 +5185,7 @@ class AppState extends ChangeNotifier {
         _appendFullMixerSnapshot(mixer, currentPattern);
         await AudioEngine.instance.queueMixerCommands(mixer);
         await AudioEngine.instance.setSendRouting(_buildStaticSendRouting());
+        await AudioEngine.instance.setSendLevels(_buildSendLevels());
       } finally {
         _exportingStems = false;
         if (staging != null) await staging.delete(recursive: true);
@@ -5888,6 +5920,7 @@ class AppState extends ChangeNotifier {
       // Update send routing based on carry state from row building.
       final sendRouting = _buildStaticSendRouting();
       await AudioEngine.instance.setSendRouting(sendRouting);
+      await AudioEngine.instance.setSendLevels(_buildSendLevels());
       await AudioEngine.instance.enqueueAllPlaybackRows(
         loop: _loopPlaybackEnabled,
         rows: _encodeScheduledRows(scheduledRows),
@@ -6015,6 +6048,7 @@ class AppState extends ChangeNotifier {
     // Update send routing based on carry state from row building.
     final sendRouting = _buildStaticSendRouting();
     await AudioEngine.instance.setSendRouting(sendRouting);
+    await AudioEngine.instance.setSendLevels(_buildSendLevels());
     if (!_patternLoopActive) return;
     if (generation != _patternQueueGeneration) {
       // The native queue was reloaded meanwhile; this pass is stale.
@@ -6117,6 +6151,7 @@ class AppState extends ChangeNotifier {
       await _reapplyStretchForBpmChange();
       if (session != _songPlanSession || _disposed) return;
       await AudioEngine.instance.setSendRouting(_buildStaticSendRouting());
+      await AudioEngine.instance.setSendLevels(_buildSendLevels());
       await _uploadSongPlanBatch(first, pending: false);
       if (session != _songPlanSession || _disposed) return;
       final next = _buildSongPlanBatch();
@@ -6397,6 +6432,8 @@ class AppState extends ChangeNotifier {
     }
 
     await AudioEngine.instance.setSendRouting(sendRouting);
+
+    await AudioEngine.instance.setSendLevels(_buildSendLevels());
     // Upload to native — all rows in one channel call to avoid per-row
     // Dart→Kotlin→JNI overhead that caused multi-second play latency.
     await AudioEngine.instance.enqueueAllPlaybackRows(

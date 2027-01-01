@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../audio/audio_engine.dart';
 import '../audio/delay_sync.dart';
 import '../models/cell.dart' show insertEffectDisplayName;
+import '../models/track_model.dart' show kReturnChannels;
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 
@@ -2552,6 +2553,9 @@ class _MixerScreenState extends State<MixerScreen> {
                 inserts: _inserts[i],
                 bypassed: _trackBypassed[i],
                 sendChannel: tracks[i].sendChannel,
+                hasSends:
+                    !kReturnChannels.contains(i + 1) &&
+                    tracks[i].sendLevels.any((v) => v > 0),
                 isSendBus: state.isSendBus(i),
                 onVolume: (v) => state.setTrackMixerVolume(i, v),
                 onPan: (v) => state.setTrackMixerPan(i, v),
@@ -2583,31 +2587,103 @@ class _MixerScreenState extends State<MixerScreen> {
     }
 
     final currentSend = tracks[trackIdx].sendChannel;
+    // Parallel sends exist for CH14-16; return channels don't send onwards.
+    final sendIdxs = [
+      for (int k = 0; k < kReturnChannels.length; k++)
+        if (kReturnChannels[k] <= numTracks &&
+            !kReturnChannels.contains(trackIdx + 1))
+          k,
+    ];
+
+    Widget sectionHeader(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 6),
+      child: Text(
+        text,
+        style: kStyleBase.copyWith(
+          fontSize: 10,
+          letterSpacing: 0.8,
+          color: kMixerSecondaryTextColor,
+        ),
+      ),
+    );
 
     final picked = await showDialog<int>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        backgroundColor: const Color(0xFF1A1A1A),
-        title: Text(
-          'SEND: T${(trackIdx + 1).toString().padLeft(2, '0')}',
-          style: kStyleHeader.copyWith(color: kColAccent, fontSize: 13),
-        ),
-        children: choices.map((ch) {
-          final label = ch == 0
-              ? 'MASTER'
-              : 'CH ${ch.toString().padLeft(2, '0')}';
-          final isCurrent = ch == currentSend;
-          return SimpleDialogOption(
-            onPressed: () => Navigator.of(ctx).pop(ch),
-            child: Text(
-              label,
-              style: kStyleBase.copyWith(
-                color: isCurrent ? kColAccent : kColHeader,
-                fontWeight: isCurrent ? FontWeight.w700 : FontWeight.normal,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => Dialog(
+          backgroundColor: const Color(0xFF1A1A1A),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
+                child: Text(
+                  'SEND: T${(trackIdx + 1).toString().padLeft(2, '0')}',
+                  style: kStyleHeader.copyWith(color: kColAccent, fontSize: 13),
+                ),
               ),
-            ),
-          );
-        }).toList(),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (sendIdxs.isNotEmpty) ...[
+                        sectionHeader('SENDS (copy, dry signal stays)'),
+                        for (final k in sendIdxs)
+                          _SendLevelRow(
+                            channel: kReturnChannels[k],
+                            value: tracks[trackIdx].sendLevels[k],
+                            // A full reroute to this channel already sends
+                            // everything there.
+                            disabled: currentSend == kReturnChannels[k],
+                            onChanged: (v) {
+                              state.setTrackSendLevel(trackIdx, k, v);
+                              setDialogState(() {});
+                            },
+                          ),
+                      ],
+                      sectionHeader('OUTPUT (where the track goes)'),
+                      for (final ch in choices)
+                        SimpleDialogOption(
+                          onPressed: () => Navigator.of(ctx).pop(ch),
+                          child: Text(
+                            ch == 0
+                                ? 'MASTER'
+                                : 'CH ${ch.toString().padLeft(2, '0')}',
+                            style: kStyleBase.copyWith(
+                              color: ch == currentSend
+                                  ? kColAccent
+                                  : kColHeader,
+                              fontWeight: ch == currentSend
+                                  ? FontWeight.w700
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: Text(
+                      'CLOSE',
+                      style: kStyleHeader.copyWith(
+                        color: kColAccent,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
 
@@ -3718,6 +3794,7 @@ class _ChannelStrip extends StatelessWidget {
   final List<String?> inserts;
   final List<bool> bypassed;
   final int sendChannel; // 0=master, 1-16=channel number
+  final bool hasSends; // any parallel send to CH14-16 above 0
   final bool isSendBus;
   final ValueChanged<double> onVolume;
   final ValueChanged<double> onPan;
@@ -3739,6 +3816,7 @@ class _ChannelStrip extends StatelessWidget {
     required this.inserts,
     required this.bypassed,
     required this.sendChannel,
+    required this.hasSends,
     required this.isSendBus,
     required this.onVolume,
     required this.onPan,
@@ -3910,22 +3988,23 @@ class _ChannelStrip extends StatelessWidget {
                       height: 40,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: sendChannel > 0
+                        color: sendChannel > 0 || hasSends
                             ? kColComplement.withAlpha(40)
                             : Colors.transparent,
                         border: Border.all(
                           color: isSendBus
                               ? kMixerChromeColor.withAlpha(170)
-                              : sendChannel > 0
+                              : sendChannel > 0 || hasSends
                               ? kColComplement
                               : kMixerBorderColor,
                         ),
                         borderRadius: BorderRadius.circular(2),
                       ),
                       child: Text(
-                        sendChannel == 0
-                            ? 'MST'
-                            : 'CH ${sendChannel.toString().padLeft(2, '0')}',
+                        (sendChannel == 0
+                                ? 'MST'
+                                : 'CH ${sendChannel.toString().padLeft(2, '0')}') +
+                            (hasSends ? ' +S' : ''),
                         style: kStyleBase.copyWith(
                           fontSize: 9,
                           letterSpacing: 0.5,
@@ -3940,6 +4019,62 @@ class _ChannelStrip extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SendLevelRow extends StatelessWidget {
+  final int channel;
+  final double value;
+  final bool disabled;
+  final ValueChanged<double> onChanged;
+
+  const _SendLevelRow({
+    required this.channel,
+    required this.value,
+    required this.disabled,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = disabled ? kMixerSecondaryTextColor : kColHeader;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 0, 16, 0),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 44,
+            child: Text(
+              'CH $channel',
+              style: kStyleBase.copyWith(fontSize: 11, color: color),
+            ),
+          ),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+                activeTrackColor: kColComplement,
+                inactiveTrackColor: kMixerChromeColor,
+                thumbColor: kColComplement,
+              ),
+              child: Slider(
+                value: disabled ? 0.0 : value,
+                onChanged: disabled ? null : onChanged,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 44,
+            child: Text(
+              disabled ? 'OUT' : '${(value * 100).round()}%',
+              textAlign: TextAlign.right,
+              style: kStyleBase.copyWith(fontSize: 11, color: color),
             ),
           ),
         ],

@@ -95,6 +95,7 @@ tests = r"""
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <sys/resource.h>
 void check(bool value, const char* message) {
@@ -535,8 +536,51 @@ void checkPhaser() {
     }
     std::cout << "Phaser transparency, notch and feedback checks passed\n";
 }
+void checkMixerSends() {
+    // make(): T01/T02 feed CH03; T04 plays with an SN command to CH14 (50%).
+    auto render=[](std::vector<float> levels, std::vector<int> routing={}) {
+        auto engine=make(false,false,false);
+        if (!routing.empty()) engine->setSendRouting(routing);
+        engine->setSendLevels(levels);
+        int rate;
+        return engine->renderOffline(rate,0);
+    };
+    auto levelsFor=[](int track, int k, float v) {
+        std::vector<float> l(16*3, 0.0f);
+        l[track*3+k]=v;
+        return l;
+    };
+    int rate;
+    const auto ref=make(false,false,false)->renderOffline(rate,0);
+    check(render(std::vector<float>(48,0.0f))==ref, "zero mixer sends leave the mix unchanged");
+
+    // T04 -> CH16 adds a wet copy on top of the untouched dry signal.
+    const auto full=render(levelsFor(3,2,1));
+    const auto half=render(levelsFor(3,2,.5f));
+    check(full.size()==ref.size() && half.size()==ref.size(), "send renders keep the length");
+    check(energy(full)>energy(ref)*1.1, "mixer send adds the return signal");
+    double maxErr=0;
+    for (size_t i=0;i<ref.size();++i) {
+        maxErr=std::max(maxErr, std::abs((full[i]-ref[i])-2.0*(half[i]-ref[i])));
+    }
+    check(maxErr<1e-4, "send amount scales the parallel copy");
+
+    check(render(levelsFor(3,0,1))==ref, "an SN command to the same channel replaces the mixer send");
+
+    std::vector<int> toSixteen(16);
+    toSixteen[0]=16; toSixteen[1]=3;
+    const auto routed=render(std::vector<float>(48,0.0f), toSixteen);
+    check(render(levelsFor(0,2,1), toSixteen)==routed, "a full reroute to the channel ignores its send");
+    check(render(levelsFor(15,2,1))==ref, "a return channel cannot send to itself");
+
+    std::vector<float> junk(48, std::numeric_limits<float>::quiet_NaN());
+    junk[3*3+2]=5;
+    check(render(junk)==full, "send levels are clamped and non-finite values ignored");
+    std::cout << "Mixer send checks passed\n";
+}
 int main(int argc, char** argv) {
     checkVoiceRecovery();
+    checkMixerSends();
     const std::string dir=argv[1];
     checkMaximizer();
     checkPhaser();

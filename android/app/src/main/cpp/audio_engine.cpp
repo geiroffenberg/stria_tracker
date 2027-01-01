@@ -779,6 +779,8 @@ bool AudioEngine::open() {
         mTrackBusR[t].assign(kMaxAudioBurst, 0.0f);
         mSidechainSnapshotL[t].assign(kMaxAudioBurst, 0.0f);
         mSidechainSnapshotR[t].assign(kMaxAudioBurst, 0.0f);
+        mSavedBusL[t].assign(kMaxAudioBurst, 0.0f);
+        mSavedBusR[t].assign(kMaxAudioBurst, 0.0f);
     }
     mMasterBusL.assign(kMaxAudioBurst, 0.0f);
     mMasterBusR.assign(kMaxAudioBurst, 0.0f);
@@ -4774,7 +4776,9 @@ void AudioEngine::renderAudio(
     //   mTrackSendChannel[track] == N  → accumulate into track N-1's bus
     //   (mTrackAuxSendDest/Percent additionally layer a PARALLEL percentage
     //    copy into another destination — see below — without altering the
-    //    above; the track's normal output is unaffected by an aux send.)
+    //    above; the track's normal output is unaffected by an aux send.
+    //    mTrackSendLevel adds the mixer's parallel sends to channels 14-16;
+    //    an active SN command to the same channel replaces that amount.)
     //
     // Two-pass approach:
     //   Pass 1: for each track, apply its own insert FX, then either:
@@ -4800,6 +4804,10 @@ void AudioEngine::renderAudio(
         if (auxDest > 0 && auxDest <= kMaxVoices && mTrackAuxSendPercent[t] > 0 && (auxDest - 1) != t) {
             isSendDest[auxDest - 1] = true;
         }
+        for (int k = 0; k < kReturnSends; ++k) {
+            const float level = mixerSendLevel(t, k);
+            if (level > 0.0f) isSendDest[kFirstReturnChannel - 1 + k] = true;
+        }
     }
 
     // Pre-compute solo flag: if any track is soloed, non-soloed tracks are silenced.
@@ -4813,12 +4821,16 @@ void AudioEngine::renderAudio(
     // For send destination tracks we zero their bus here (it will be
     // filled by the sends below); their voice output has already been
     // written to mTrackBusL/R, so we save it to a temporary first.
-    std::array<std::vector<float>, kMaxVoices> savedBusL;
-    std::array<std::vector<float>, kMaxVoices> savedBusR;
+    auto& savedBusL = mSavedBusL;
+    auto& savedBusR = mSavedBusR;
     for (int t = 0; t < kMaxVoices; ++t) {
         if (isSendDest[t]) {
-            savedBusL[t].assign(mTrackBusL[t].begin(), mTrackBusL[t].begin() + numFrames);
-            savedBusR[t].assign(mTrackBusR[t].begin(), mTrackBusR[t].begin() + numFrames);
+            if (static_cast<int>(savedBusL[t].size()) < numFrames) {
+                savedBusL[t].resize(numFrames);
+                savedBusR[t].resize(numFrames);
+            }
+            std::copy_n(mTrackBusL[t].data(), numFrames, savedBusL[t].data());
+            std::copy_n(mTrackBusR[t].data(), numFrames, savedBusR[t].data());
             std::fill_n(mTrackBusL[t].data(), numFrames, 0.0f);
             std::fill_n(mTrackBusR[t].data(), numFrames, 0.0f);
         }
@@ -4893,6 +4905,17 @@ void AudioEngine::renderAudio(
             for (int i = 0; i < numFrames; ++i) {
                 mTrackBusL[adi][i] += mTrackBusL[track][i] * sendGain;
                 mTrackBusR[adi][i] += mTrackBusR[track][i] * sendGain;
+            }
+        }
+
+        // Mixer sends to the return channels 14-16 (parallel, post-fader).
+        for (int k = 0; k < kReturnSends; ++k) {
+            const float sendGain = mixerSendLevel(track, k);
+            if (sendGain <= 0.0f) continue;
+            const int rdi = kFirstReturnChannel - 1 + k;
+            for (int i = 0; i < numFrames; ++i) {
+                mTrackBusL[rdi][i] += mTrackBusL[track][i] * sendGain;
+                mTrackBusR[rdi][i] += mTrackBusR[track][i] * sendGain;
             }
         }
     }
@@ -5559,6 +5582,27 @@ std::vector<float> AudioEngine::renderOffline(int& outSampleRate, int maxTailSec
 
     LOGI("renderOffline: %zu frames at %d Hz", result.size() / 2, outSampleRate);
     return result;
+}
+
+float AudioEngine::mixerSendLevel(int track, int k) const {
+    const int dest = kFirstReturnChannel + k;
+    if (dest - 1 == track) return 0.0f;
+    // A full reroute to the same channel already carries the whole signal.
+    if (mTrackSendChannel[track] == dest) return 0.0f;
+    // An active SN command to this channel replaces the mixer amount.
+    if (mTrackAuxSendDest[track] == dest) return 0.0f;
+    return mTrackSendLevel[track][k];
+}
+
+void AudioEngine::setSendLevels(const std::vector<float>& levels) {
+    std::lock_guard<std::mutex> lock(mVoiceMutex);
+    for (int t = 0; t < kMaxVoices; ++t) {
+        for (int k = 0; k < kReturnSends; ++k) {
+            const size_t i = static_cast<size_t>(t * kReturnSends + k);
+            const float v = i < levels.size() ? levels[i] : 0.0f;
+            mTrackSendLevel[t][k] = std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
+        }
+    }
 }
 
 void AudioEngine::setSendRouting(const std::vector<int>& routing) {

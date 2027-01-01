@@ -6,6 +6,9 @@ const int kMaxTracks = 16;
 const int kDefaultTracks = 16;
 const int kFxSlots = 3;
 
+/// Mixer sends go to these return channels (1-based), matching SN1/SN2/SN3.
+const List<int> kReturnChannels = [14, 15, 16];
+
 class TrackModel {
   String name;
   bool collapsed;
@@ -14,6 +17,9 @@ class TrackModel {
   bool mixerMute;
   bool mixerSolo;
   int sendChannel; // 0=master, 1-16=send to that channel number (1-based)
+  // Parallel send amounts (0..1) to kReturnChannels; the dry signal keeps
+  // going to [sendChannel].
+  List<double> sendLevels;
   List<TrackerCell> cells;
 
   TrackModel({
@@ -24,9 +30,19 @@ class TrackModel {
     this.mixerMute = false,
     this.mixerSolo = false,
     this.sendChannel = 0,
+    List<double>? sendLevels,
     int rowCount = kDefaultRowsPerPattern,
     List<TrackerCell>? cells,
-  }) : cells = cells ?? List.generate(rowCount, (_) => TrackerCell.empty());
+  }) : sendLevels = normalizeSendLevels(sendLevels),
+       cells = cells ?? List.generate(rowCount, (_) => TrackerCell.empty());
+
+  static List<double> normalizeSendLevels(List<num>? levels) =>
+      List.generate(kReturnChannels.length, (k) {
+        final v = levels != null && k < levels.length
+            ? levels[k].toDouble()
+            : 0.0;
+        return v.isFinite ? v.clamp(0.0, 1.0) : 0.0;
+      });
 
   void resizeRows(int rowCount) {
     final target = rowCount.clamp(1, 9801);
@@ -74,6 +90,7 @@ class TrackModel {
     'mixMute': mixerMute,
     'mixSolo': mixerSolo,
     'sendCh': sendChannel,
+    if (sendLevels.any((v) => v > 0)) 'sends': sendLevels,
     'cells': cells.map((c) => c.toJson()).toList(),
   };
 
@@ -85,6 +102,9 @@ class TrackModel {
     mixerMute: (j['mixMute'] as bool?) ?? false,
     mixerSolo: (j['mixSolo'] as bool?) ?? false,
     sendChannel: ((j['sendCh'] as int?) ?? 0).clamp(0, kMaxTracks),
+    sendLevels: normalizeSendLevels(
+      (j['sends'] as List<dynamic>?)?.whereType<num>().toList(),
+    ),
     cells: (j['cells'] as List<dynamic>)
         .map((e) => TrackerCell.fromJson(e as Map<String, dynamic>))
         .toList(),

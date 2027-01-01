@@ -579,6 +579,16 @@ Java_com_metamind_stria_AudioEnginePlugin_nativeSetSendRouting(
     reinterpret_cast<AudioEngine*>(ptr)->setSendRouting(r);
 }
 
+JNIEXPORT void JNICALL
+Java_com_metamind_stria_AudioEnginePlugin_nativeSetSendLevels(
+        JNIEnv* env, jobject, jlong ptr, jfloatArray levels) {
+    const int len = env->GetArrayLength(levels);
+    jfloat* data = env->GetFloatArrayElements(levels, nullptr);
+    std::vector<float> l(data, data + len);
+    env->ReleaseFloatArrayElements(levels, data, JNI_ABORT);
+    reinterpret_cast<AudioEngine*>(ptr)->setSendLevels(l);
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_metamind_stria_AudioEnginePlugin_nativeStopExportTap(
         JNIEnv* env, jobject, jlong ptr, jintArray outSampleRate) {

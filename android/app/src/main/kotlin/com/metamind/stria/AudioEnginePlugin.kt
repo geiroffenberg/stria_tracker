@@ -748,6 +748,15 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
                 }
                 result.success(null)
             }
+            "setSendLevels" -> {
+                if (enginePtr != 0L) {
+                    val levels = (call.arguments as List<*>)
+                        .map { (it as Number).toFloat() }
+                        .toFloatArray()
+                    nativeSetSendLevels(enginePtr, levels)
+                }
+                result.success(null)
+            }
             "stopExportTap" -> {
                 if (enginePtr != 0L) {
                     val outRate = IntArray(1)
@@ -943,6 +952,7 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
     private external fun nativeStopExportTap(ptr: Long, outSampleRate: IntArray): FloatArray?
     private external fun nativeRenderWavOffline(ptr: Long, path: String, tailSeconds: Int, bitDepth: Int)
     private external fun nativeSetSendRouting(ptr: Long, routing: IntArray)
+    private external fun nativeSetSendLevels(ptr: Long, levels: FloatArray)
     private external fun nativeDispose(ptr: Long)
 
     companion object {

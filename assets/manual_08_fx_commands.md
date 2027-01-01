@@ -91,6 +91,8 @@ Row 5:  C-4 kick       | (no send, back to normal routing)
 
 **Common use case:** Place a reverb or delay insert effect on channel 14, 15, or 16, then use `SN1`/`SN2`/`SN3` to send specific instruments or pattern sections to it.
 
+**Mixer send sliders:** the per-track send sliders in the Mixer (SEND button → SENDS) set a constant send amount to channels 14–16. While an `SN` command is active on a track, its percentage replaces that track's slider for the same channel only; after a reset (`00`, note-off or pattern start) the slider amount applies again.
+
 ### RET — Retrigger Volume Curves
 
 | X digit | Curve |

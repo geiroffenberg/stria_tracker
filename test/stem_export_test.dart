@@ -310,7 +310,10 @@ void main() {
     expect(state.isExportingStems, isFalse);
     expect(jsonEncode(state.song.toJson()), before);
     expect(cache.listSync(), isEmpty);
-    expect(calls.last.method, 'setSendRouting');
+    expect(calls.map((c) => c.method).toList().sublist(calls.length - 2), [
+      'setSendRouting',
+      'setSendLevels',
+    ]);
     expect(
       calls.where((c) => c.method == 'clearQueuedPlaybackRows'),
       isNotEmpty,
@@ -382,6 +385,17 @@ void main() {
       },
     );
   }
+
+  test('a mixer send amount keeps the return channel stem', () async {
+    state.currentPattern.tracks[0].sendLevels[2] = 0.4;
+    final saved = await state.exportSongStems();
+    expect(saved.count, 2);
+    final render = calls.singleWhere((c) => c.method == 'renderStemsOffline');
+    final names = ((render.arguments as Map)['fileNames'] as List)
+        .cast<String>();
+    expect(names[0], startsWith('Track_01'));
+    expect(names[15], isNotEmpty);
+  });
 
   test('disabled parallel sends do not create unused return files', () async {
     final fx = state.currentPattern.tracks[0].cells[0].fxSlots;
