@@ -107,6 +107,18 @@ void main() {
     expect(fxInsertFunctionHintForEffect('MAXIMIZER', 5), contains('1000 ms'));
   });
 
+  test('Phaser exposes stereo, rate, depth, frequency and feedback commands', () {
+    expect([
+      for (var f = 0; f < 10; f++)
+        if (fxInsertFunctionIsUsedForEffect('PHASER', f)) f,
+    ], [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(fxInsertFunctionNameForEffect('PHASER', 5), 'Center freq');
+    expect(fxInsertFunctionShortLabelForEffect('PHASER', 5), 'FREQ');
+    expect(fxInsertFunctionShortLabelForEffect('PHASER', 8), 'FDBK');
+    expect(fxInsertFunctionHintForEffect('PHASER', 3), contains('5 Hz'));
+    expect(fxInsertFunctionHintForEffect('PHASER', 5), contains('4 kHz'));
+  });
+
   test('EQ-5 sends all gains through the track and master bridge', () async {
     await AudioEngine.instance.setTrackEq5Params(2, 4, 1, 2, 3, 4, 5);
     await AudioEngine.instance.setMasterEq5Params(4, -1, -2, -3, -4, -5);
@@ -144,6 +156,10 @@ void main() {
           'type': 'MAXIMIZER', 'gain': 0.5, 'ceiling': 0.9, 'release': 0.3,
           'dry': 0.0, 'wet': 1.0,
         },
+        {
+          'type': 'PHASER', 'rate': 0.2, 'depth': 0.3, 'freq': 0.8,
+          'feedback': -0.5, 'stereo': 1, 'dry': 0.4, 'wet': 0.6,
+        },
       ];
       state.setInsertSnapshot({'master': slots, 'tracks': [slots]});
       expect(await state.saveSong(), isTrue);
@@ -173,6 +189,23 @@ void main() {
         expect(max['gain'], 0.5);
         expect(max['ceiling'], 0.9);
         expect(max['release'], 0.3);
+        final phaserEffect = calls.firstWhere((call) =>
+            call.method == (onMaster ? 'setMasterInsertEffect' : 'setTrackInsertEffect')
+            && (call.arguments as Map)['effectType'] == 13);
+        expect((phaserEffect.arguments as Map)['slotIdx'], 3);
+        final phaserMix = calls.lastWhere((call) =>
+            call.method == (onMaster ? 'setMasterInsertMix' : 'setTrackInsertMix')
+            && (call.arguments as Map)['slotIdx'] == 3).arguments as Map;
+        expect(phaserMix['dryLevel'], 0.4);
+        expect(phaserMix['wetLevel'], 0.6);
+        final phaser = calls.lastWhere((call) =>
+            call.method == (onMaster ? 'setMasterPhaserParams' : 'setTrackPhaserParams'))
+            .arguments as Map;
+        expect(phaser['rate'], 0.2);
+        expect(phaser['depth'], 0.3);
+        expect(phaser['freq'], 0.8);
+        expect(phaser['feedback'], -0.5);
+        expect(phaser['stereo'], 1);
       }
       expect(state.trackInsertEffectName(0, 0), 'EQ-5');
       expect(state.trackInsertEffectName(0, 1), 'LIMITER');
@@ -376,6 +409,71 @@ void main() {
       expect(savedMax['type'], 'MAXIMIZER');
       expect(savedMax['ceiling'], 0.5);
       expect(savedMax['release'], 0.5);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final onMaster in [false, true]) {
+    testWidgets('Phaser ${onMaster ? "master" : "track"} editing and snapshot', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1400, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final state = AppState();
+      addTearDown(state.dispose);
+      final phaser = <String, dynamic>{'type': 'PHASER'};
+      state.setInsertSnapshot({
+        'master': onMaster ? [phaser] : [],
+        'tracks': onMaster
+            ? []
+            : [
+                [phaser],
+              ],
+      });
+      if (!onMaster) state.setTrackInsertEffectName(0, 0, 'PHASER');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppStateScope(
+            state: state,
+            child: const Scaffold(body: MixerScreen()),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('PHASER'));
+      await tester.pumpAndSettle();
+      expect(find.text('0.25 Hz'), findsOneWidget);
+      expect(find.text('70 %'), findsOneWidget);
+      expect(find.text('663 Hz'), findsOneWidget);
+      expect(find.text('MONO'), findsOneWidget);
+      final sliders = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Slider),
+      );
+      expect(sliders, findsNWidgets(6));
+      tester.widget<Slider>(sliders.at(2)).onChanged!(1.0);
+      await tester.pump();
+      expect(find.text('4.0 kHz'), findsOneWidget);
+      await tester.tap(find.text('MONO'));
+      await tester.pump();
+      final args = calls.lastWhere((c) => c.method ==
+          (onMaster ? 'setMasterPhaserParams' : 'setTrackPhaserParams'))
+          .arguments as Map;
+      expect(args['freq'], 1.0);
+      expect(args['stereo'], 1);
+      expect(args['rate'], 0.35);
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await tester.pumpAndSettle();
+      final saved = onMaster
+          ? (state.insertSnapshot['master'] as List)[0] as Map
+          : ((state.insertSnapshot['tracks'] as List)[0] as List)[0] as Map;
+      expect(saved['type'], 'PHASER');
+      expect(saved['freq'], 1.0);
+      expect(saved['stereo'], 1);
+      expect(saved['dry'], 0.5);
+      expect(saved['wet'], 0.5);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

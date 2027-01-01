@@ -502,10 +502,44 @@ void checkMaximizer() {
     check(withMaximizer(1,.5f,0)!=loud, "release setting changes the result");
     std::cout << "Maximizer ceiling, gain and transparency checks passed\n";
 }
+void checkPhaser() {
+    auto peakOf=[](const std::vector<float>& a) {
+        float p=0; for (float v : a) p=std::max(p,std::abs(v)); return p;
+    };
+    auto withPhaser=[](float dry, float wet, float feedback, int stereo) {
+        auto engine=make(false,false,false);
+        engine->setMasterInsertEffect(1,13,wet);
+        engine->setMasterInsertMix(1,dry,wet);
+        engine->setMasterPhaserParams(1,.6f,1,.4f,feedback,stereo);
+        int rate;
+        return engine->renderOffline(rate,0);
+    };
+    int rate;
+    const auto ref=make(false,false,false)->renderOffline(rate,0);
+    check(withPhaser(1,0,0,0)==ref, "phaser with wet 0 and dry 1 is transparent");
+
+    // All-pass stages keep the level; mixing them with dry carves notches.
+    const double wetOnly=energy(withPhaser(0,1,0,0));
+    check(wetOnly>energy(ref)*.7 && wetOnly<energy(ref)*1.3, "phaser wet path keeps the level");
+    const auto mixed=withPhaser(.5f,.5f,0,0);
+    check(mixed!=ref && energy(mixed)<energy(ref)*.95, "phaser mix carves notches");
+    check(withPhaser(.5f,.5f,0,1)!=mixed, "stereo mode changes the result");
+    check(withPhaser(.5f,.5f,0,0)==mixed, "phaser renders are deterministic");
+
+    for (float fb : {-1.0f, 1.0f}) {
+        const auto res=withPhaser(.5f,.5f,fb,1);
+        bool finite=true;
+        for (float v : res) finite=finite && std::isfinite(v);
+        check(finite && peakOf(res)<peakOf(ref)*6, "full phaser feedback stays finite and bounded");
+        check(res!=mixed, "feedback changes the result");
+    }
+    std::cout << "Phaser transparency, notch and feedback checks passed\n";
+}
 int main(int argc, char** argv) {
     checkVoiceRecovery();
     const std::string dir=argv[1];
     checkMaximizer();
+    checkPhaser();
     checkSamplerLoopAttack(dir);
     checkSamplerWavFormats(dir);
     checkLiveCallback();

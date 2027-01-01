@@ -607,6 +607,27 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
                 if (enginePtr != 0L) nativeSetMasterMaximizerParams(enginePtr, slotIdx, gain.toFloat(), ceiling.toFloat(), release.toFloat())
                 result.success(null)
             }
+            "setTrackPhaserParams" -> {
+                val trackIdx = call.argument<Int>("trackIdx") ?: 0
+                val slotIdx  = call.argument<Int>("slotIdx") ?: 0
+                val rate     = call.argument<Double>("rate") ?: 0.35
+                val depth    = call.argument<Double>("depth") ?: 0.7
+                val freq     = call.argument<Double>("freq") ?: 0.4
+                val feedback = call.argument<Double>("feedback") ?: 0.0
+                val stereo   = call.argument<Int>("stereo") ?: 0
+                if (enginePtr != 0L) nativeSetTrackPhaserParams(enginePtr, trackIdx, slotIdx, rate.toFloat(), depth.toFloat(), freq.toFloat(), feedback.toFloat(), stereo)
+                result.success(null)
+            }
+            "setMasterPhaserParams" -> {
+                val slotIdx  = call.argument<Int>("slotIdx") ?: 0
+                val rate     = call.argument<Double>("rate") ?: 0.35
+                val depth    = call.argument<Double>("depth") ?: 0.7
+                val freq     = call.argument<Double>("freq") ?: 0.4
+                val feedback = call.argument<Double>("feedback") ?: 0.0
+                val stereo   = call.argument<Int>("stereo") ?: 0
+                if (enginePtr != 0L) nativeSetMasterPhaserParams(enginePtr, slotIdx, rate.toFloat(), depth.toFloat(), freq.toFloat(), feedback.toFloat(), stereo)
+                result.success(null)
+            }
             "setTrackSidechainParams" -> {
                 val trackIdx    = call.argument<Int>("trackIdx") ?: 0
                 val slotIdx     = call.argument<Int>("slotIdx") ?: 0
@@ -904,6 +925,8 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
     private external fun nativeSetMasterCompressorParams(ptr: Long, slotIdx: Int, threshold: Float, ratio: Float, attack: Float, release: Float, makeup: Float, knee: Int)
     private external fun nativeSetTrackMaximizerParams(ptr: Long, trackIdx: Int, slotIdx: Int, gain: Float, ceiling: Float, release: Float)
     private external fun nativeSetMasterMaximizerParams(ptr: Long, slotIdx: Int, gain: Float, ceiling: Float, release: Float)
+    private external fun nativeSetTrackPhaserParams(ptr: Long, trackIdx: Int, slotIdx: Int, rate: Float, depth: Float, freq: Float, feedback: Float, stereo: Int)
+    private external fun nativeSetMasterPhaserParams(ptr: Long, slotIdx: Int, rate: Float, depth: Float, freq: Float, feedback: Float, stereo: Int)
     private external fun nativeSetTrackSidechainParams(ptr: Long, trackIdx: Int, slotIdx: Int, sourceTrack: Int, threshold: Float, duck: Float, attack: Float, release: Float)
     private external fun nativeSetMasterSidechainParams(ptr: Long, slotIdx: Int, sourceTrack: Int, threshold: Float, duck: Float, attack: Float, release: Float)
     private external fun nativeSetSamplerSample(ptr: Long, slot: Int, path: String): Boolean

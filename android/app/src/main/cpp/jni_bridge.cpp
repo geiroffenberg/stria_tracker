@@ -503,6 +503,20 @@ Java_com_metamind_stria_AudioEnginePlugin_nativeSetMasterMaximizerParams(
 }
 
 JNIEXPORT void JNICALL
+Java_com_metamind_stria_AudioEnginePlugin_nativeSetTrackPhaserParams(
+        JNIEnv*, jobject, jlong ptr, jint trackIdx, jint slotIdx,
+        jfloat rate, jfloat depth, jfloat freq, jfloat feedback, jint stereo) {
+    reinterpret_cast<AudioEngine*>(ptr)->setTrackPhaserParams(trackIdx, slotIdx, rate, depth, freq, feedback, stereo);
+}
+
+JNIEXPORT void JNICALL
+Java_com_metamind_stria_AudioEnginePlugin_nativeSetMasterPhaserParams(
+        JNIEnv*, jobject, jlong ptr, jint slotIdx,
+        jfloat rate, jfloat depth, jfloat freq, jfloat feedback, jint stereo) {
+    reinterpret_cast<AudioEngine*>(ptr)->setMasterPhaserParams(slotIdx, rate, depth, freq, feedback, stereo);
+}
+
+JNIEXPORT void JNICALL
 Java_com_metamind_stria_AudioEnginePlugin_nativeSetTrackSidechainParams(
         JNIEnv*, jobject, jlong ptr, jint trackIdx, jint slotIdx,
         jint sourceTrack, jfloat threshold, jfloat duck, jfloat attack, jfloat release) {

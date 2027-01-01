@@ -416,6 +416,26 @@ class _MaximizerUiState {
   });
 }
 
+class _PhaserUiState {
+  final double rate; // 0..1 → 0.05..5 Hz (log)
+  final double depth; // 0..1 → 0..±2 octave sweep
+  final double freq; // 0..1 → 200..4000 Hz centre (log)
+  final double feedback; // -1..1
+  final int stereo; // 0=mono, 1=stereo
+  final double dry;
+  final double wet;
+
+  const _PhaserUiState({
+    this.rate = 0.35,
+    this.depth = 0.7,
+    this.freq = 0.4,
+    this.feedback = 0.0,
+    this.stereo = 0,
+    this.dry = 0.5,
+    this.wet = 0.5,
+  });
+}
+
 class _SidechainUiState {
   final int sourceTrack; // -1 = none selected, 0..15 = track index
   final double threshold; // 0..1 → −60..0 dBFS
@@ -480,6 +500,7 @@ class _MixerScreenState extends State<MixerScreen> {
   late List<List<_EqUiState>> _trackEqStates;
   late List<List<_CompressorUiState>> _trackCompressorStates;
   late List<List<_MaximizerUiState>> _trackMaximizerStates;
+  late List<List<_PhaserUiState>> _trackPhaserStates;
   late List<List<_Eq5UiState>> _trackEq5States;
   late List<List<_SidechainUiState>> _trackSidechainStates;
   final List<String?> _masterInserts = List<String?>.filled(kInsertSlots, null);
@@ -527,6 +548,10 @@ class _MixerScreenState extends State<MixerScreen> {
   final List<_MaximizerUiState> _masterMaximizerStates = List.generate(
     kInsertSlots,
     (_) => const _MaximizerUiState(),
+  );
+  final List<_PhaserUiState> _masterPhaserStates = List.generate(
+    kInsertSlots,
+    (_) => const _PhaserUiState(),
   );
   final List<_Eq5UiState> _masterEq5States = List.generate(
     kInsertSlots,
@@ -759,6 +784,22 @@ class _MixerScreenState extends State<MixerScreen> {
           m.gain,
           m.ceiling,
           m.release,
+        );
+        if (_trackBypassed[trackIdx][slotIdx]) {
+          AudioEngine.instance.setTrackInsertBypass(trackIdx, slotIdx, false);
+          setState(() => _trackBypassed[trackIdx][slotIdx] = false);
+        }
+      } else if (effectName == 'PHASER') {
+        final ph = _trackPhaserStates[trackIdx][slotIdx];
+        AudioEngine.instance.setTrackInsertMix(trackIdx, slotIdx, ph.dry, ph.wet);
+        AudioEngine.instance.setTrackPhaserParams(
+          trackIdx,
+          slotIdx,
+          ph.rate,
+          ph.depth,
+          ph.freq,
+          ph.feedback,
+          ph.stereo,
         );
         if (_trackBypassed[trackIdx][slotIdx]) {
           AudioEngine.instance.setTrackInsertBypass(trackIdx, slotIdx, false);
@@ -1293,6 +1334,49 @@ class _MixerScreenState extends State<MixerScreen> {
     );
   }
 
+  Future<void> _openPhaserEditor({
+    required bool onMaster,
+    int? trackIdx,
+    required int slotIdx,
+  }) async {
+    final initialBypass = onMaster
+        ? _masterBypassed[slotIdx]
+        : _trackBypassed[trackIdx!][slotIdx];
+    final initialState = onMaster
+        ? _masterPhaserStates[slotIdx]
+        : _trackPhaserStates[trackIdx!][slotIdx];
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: kBgTrackHeader,
+      isScrollControlled: true,
+      builder: (_) => _PhaserEffectEditor(
+        onMaster: onMaster,
+        trackIdx: trackIdx,
+        slotIdx: slotIdx,
+        initialBypass: initialBypass,
+        initialState: initialState,
+        onBypassChanged: (b) => setState(() {
+          if (onMaster) {
+            _masterBypassed[slotIdx] = b;
+          } else {
+            _trackBypassed[trackIdx!][slotIdx] = b;
+          }
+        }),
+        onParamsChanged: (s) => setState(() {
+          if (onMaster) {
+            _masterPhaserStates[slotIdx] = s;
+          } else {
+            _trackPhaserStates[trackIdx!][slotIdx] = s;
+          }
+        }),
+        onDelete: () {
+          _clearInsertSlot(onMaster: onMaster, trackIdx: trackIdx, slotIdx: slotIdx);
+          Navigator.of(context).pop();
+        },
+      ),
+    );
+  }
+
   Future<void> _openSidechainEditor({
     required bool onMaster,
     int? trackIdx,
@@ -1423,6 +1507,13 @@ class _MixerScreenState extends State<MixerScreen> {
         (_) => const _MaximizerUiState(),
       ),
     );
+    _trackPhaserStates = List.generate(
+      n,
+      (_) => List<_PhaserUiState>.generate(
+        kInsertSlots,
+        (_) => const _PhaserUiState(),
+      ),
+    );
     _trackEq5States = List.generate(
       n,
       (_) => List<_Eq5UiState>.generate(
@@ -1454,6 +1545,7 @@ class _MixerScreenState extends State<MixerScreen> {
     _trackEqStates[trackIdx][slotIdx] = const _EqUiState();
     _trackCompressorStates[trackIdx][slotIdx] = const _CompressorUiState();
     _trackMaximizerStates[trackIdx][slotIdx] = const _MaximizerUiState();
+    _trackPhaserStates[trackIdx][slotIdx] = const _PhaserUiState();
     _trackSidechainStates[trackIdx][slotIdx] = const _SidechainUiState();
   }
 
@@ -1473,6 +1565,7 @@ class _MixerScreenState extends State<MixerScreen> {
       _masterEqStates[slot] = const _EqUiState();
       _masterCompressorStates[slot] = const _CompressorUiState();
       _masterMaximizerStates[slot] = const _MaximizerUiState();
+      _masterPhaserStates[slot] = const _PhaserUiState();
       _masterSidechainStates[slot] = const _SidechainUiState();
     }
   }
@@ -1502,6 +1595,7 @@ class _MixerScreenState extends State<MixerScreen> {
         _masterEqStates[slotIdx] = const _EqUiState();
         _masterCompressorStates[slotIdx] = const _CompressorUiState();
         _masterMaximizerStates[slotIdx] = const _MaximizerUiState();
+        _masterPhaserStates[slotIdx] = const _PhaserUiState();
         _masterSidechainStates[slotIdx] = const _SidechainUiState();
       } else {
         _inserts[trackIdx!][slotIdx] = null;
@@ -1538,6 +1632,7 @@ class _MixerScreenState extends State<MixerScreen> {
     _swapListEntries(_masterEqStates, a, b);
     _swapListEntries(_masterCompressorStates, a, b);
     _swapListEntries(_masterMaximizerStates, a, b);
+    _swapListEntries(_masterPhaserStates, a, b);
     _swapListEntries(_masterSidechainStates, a, b);
   }
 
@@ -1556,6 +1651,7 @@ class _MixerScreenState extends State<MixerScreen> {
     _swapListEntries(_trackEqStates[trackIdx], a, b);
     _swapListEntries(_trackCompressorStates[trackIdx], a, b);
     _swapListEntries(_trackMaximizerStates[trackIdx], a, b);
+    _swapListEntries(_trackPhaserStates[trackIdx], a, b);
     _swapListEntries(_trackSidechainStates[trackIdx], a, b);
   }
 
@@ -1843,6 +1939,30 @@ class _MixerScreenState extends State<MixerScreen> {
                 s.ceiling,
                 s.release,
               ));
+      case 'PHASER':
+        final s = onMaster
+            ? _masterPhaserStates[slot]
+            : _trackPhaserStates[trackIdx!][slot];
+        await setEffect(13, s.wet);
+        await setMix(s.dry, s.wet);
+        await (onMaster
+            ? AudioEngine.instance.setMasterPhaserParams(
+                slot,
+                s.rate,
+                s.depth,
+                s.freq,
+                s.feedback,
+                s.stereo,
+              )
+            : AudioEngine.instance.setTrackPhaserParams(
+                trackIdx!,
+                slot,
+                s.rate,
+                s.depth,
+                s.freq,
+                s.feedback,
+                s.stereo,
+              ));
       case 'SIDECHAIN':
         final s = onMaster
             ? _masterSidechainStates[slot]
@@ -2046,6 +2166,19 @@ class _MixerScreenState extends State<MixerScreen> {
             'release': m.release,
             'dry': m.dry,
             'wet': m.wet,
+          };
+        case 'PHASER':
+          final ph = onMaster
+              ? _masterPhaserStates[s]
+              : _trackPhaserStates[t!][s];
+          p = {
+            'rate': ph.rate,
+            'depth': ph.depth,
+            'freq': ph.freq,
+            'feedback': ph.feedback,
+            'stereo': ph.stereo,
+            'dry': ph.dry,
+            'wet': ph.wet,
           };
         case 'SIDECHAIN':
           final sc = onMaster
@@ -2285,6 +2418,21 @@ class _MixerScreenState extends State<MixerScreen> {
             _masterMaximizerStates[s] = mx;
           } else {
             _trackMaximizerStates[t!][s] = mx;
+          }
+        case 'PHASER':
+          final ph = _PhaserUiState(
+            rate: d(data, 'rate', 0.35),
+            depth: d(data, 'depth', 0.7),
+            freq: d(data, 'freq', 0.4),
+            feedback: d(data, 'feedback', 0.0),
+            stereo: iv(data, 'stereo', 0),
+            dry: d(data, 'dry', 0.5),
+            wet: d(data, 'wet', 0.5),
+          );
+          if (onMaster) {
+            _masterPhaserStates[s] = ph;
+          } else {
+            _trackPhaserStates[t!][s] = ph;
           }
         case 'SIDECHAIN':
           final sc = _SidechainUiState(
@@ -2558,6 +2706,14 @@ class _MixerScreenState extends State<MixerScreen> {
       }
       if (currentFx == 'MAXIMIZER') {
         await _openMaximizerEditor(
+          onMaster: false,
+          trackIdx: trackIdx,
+          slotIdx: slotIdx,
+        );
+        return;
+      }
+      if (currentFx == 'PHASER') {
+        await _openPhaserEditor(
           onMaster: false,
           trackIdx: trackIdx,
           slotIdx: slotIdx,
@@ -2891,6 +3047,34 @@ class _MixerScreenState extends State<MixerScreen> {
             trackIdx: trackIdx,
             slotIdx: slotIdx,
           );
+        } else if (picked == 'PHASER') {
+          final ps = _trackPhaserStates[trackIdx][slotIdx];
+          await AudioEngine.instance.setTrackInsertEffect(
+            trackIdx,
+            slotIdx,
+            13,
+            ps.wet,
+          );
+          await AudioEngine.instance.setTrackInsertMix(
+            trackIdx,
+            slotIdx,
+            ps.dry,
+            ps.wet,
+          );
+          await AudioEngine.instance.setTrackPhaserParams(
+            trackIdx,
+            slotIdx,
+            ps.rate,
+            ps.depth,
+            ps.freq,
+            ps.feedback,
+            ps.stereo,
+          );
+          await _openPhaserEditor(
+            onMaster: false,
+            trackIdx: trackIdx,
+            slotIdx: slotIdx,
+          );
         } else if (picked == 'SIDECHAIN') {
           final sc = _trackSidechainStates[trackIdx][slotIdx];
           await AudioEngine.instance.setTrackInsertEffect(
@@ -2984,6 +3168,10 @@ class _MixerScreenState extends State<MixerScreen> {
       }
       if (currentFx == 'MAXIMIZER') {
         await _openMaximizerEditor(onMaster: true, slotIdx: slotIdx);
+        return;
+      }
+      if (currentFx == 'PHASER') {
+        await _openPhaserEditor(onMaster: true, slotIdx: slotIdx);
         return;
       }
       if (currentFx == 'SIDECHAIN') {
@@ -3175,6 +3363,23 @@ class _MixerScreenState extends State<MixerScreen> {
             ms.release,
           );
           await _openMaximizerEditor(onMaster: true, slotIdx: slotIdx);
+        } else if (picked == 'PHASER') {
+          final ps = _masterPhaserStates[slotIdx];
+          await AudioEngine.instance.setMasterInsertEffect(slotIdx, 13, ps.wet);
+          await AudioEngine.instance.setMasterInsertMix(
+            slotIdx,
+            ps.dry,
+            ps.wet,
+          );
+          await AudioEngine.instance.setMasterPhaserParams(
+            slotIdx,
+            ps.rate,
+            ps.depth,
+            ps.freq,
+            ps.feedback,
+            ps.stereo,
+          );
+          await _openPhaserEditor(onMaster: true, slotIdx: slotIdx);
         } else if (picked == 'SIDECHAIN') {
           final sc = _masterSidechainStates[slotIdx];
           await AudioEngine.instance.setMasterInsertEffect(slotIdx, 10, sc.wet);
@@ -3219,6 +3424,7 @@ class _FxPicker extends StatelessWidget {
     'BITCRUSHER',
     'LIMITER',
     'FLANGER',
+    'PHASER',
   ];
 
   @override
@@ -6974,6 +7180,301 @@ class _MaximizerEffectEditorState extends State<_MaximizerEffectEditor> {
     );
   }
 }
+
+class _PhaserEffectEditor extends StatefulWidget {
+  final bool onMaster;
+  final int? trackIdx;
+  final int slotIdx;
+  final bool initialBypass;
+  final _PhaserUiState initialState;
+  final ValueChanged<bool> onBypassChanged;
+  final ValueChanged<_PhaserUiState> onParamsChanged;
+  final VoidCallback onDelete;
+
+  const _PhaserEffectEditor({
+    required this.onMaster,
+    this.trackIdx,
+    required this.slotIdx,
+    required this.initialBypass,
+    required this.initialState,
+    required this.onBypassChanged,
+    required this.onParamsChanged,
+    required this.onDelete,
+  });
+
+  @override
+  State<_PhaserEffectEditor> createState() => _PhaserEffectEditorState();
+}
+
+class _PhaserEffectEditorState extends State<_PhaserEffectEditor> {
+  late double _rate;
+  late double _depth;
+  late double _freq;
+  late double _feedback;
+  late int _stereo;
+  late double _dry;
+  late double _wet;
+  late bool _bypass;
+
+  @override
+  void initState() {
+    super.initState();
+    _rate = widget.initialState.rate;
+    _depth = widget.initialState.depth;
+    _freq = widget.initialState.freq;
+    _feedback = widget.initialState.feedback;
+    _stereo = widget.initialState.stereo;
+    _dry = widget.initialState.dry;
+    _wet = widget.initialState.wet;
+    _bypass = widget.initialBypass;
+  }
+
+  void _toggleBypass() {
+    setState(() => _bypass = !_bypass);
+    widget.onBypassChanged(_bypass);
+    if (widget.onMaster) {
+      AudioEngine.instance.setMasterInsertBypass(widget.slotIdx, _bypass);
+    } else {
+      AudioEngine.instance.setTrackInsertBypass(
+        widget.trackIdx ?? 0,
+        widget.slotIdx,
+        _bypass,
+      );
+    }
+  }
+
+  void _updateParams() {
+    widget.onParamsChanged(
+      _PhaserUiState(
+        rate: _rate,
+        depth: _depth,
+        freq: _freq,
+        feedback: _feedback,
+        stereo: _stereo,
+        dry: _dry,
+        wet: _wet,
+      ),
+    );
+    if (widget.onMaster) {
+      AudioEngine.instance.setMasterPhaserParams(
+        widget.slotIdx,
+        _rate,
+        _depth,
+        _freq,
+        _feedback,
+        _stereo,
+      );
+      AudioEngine.instance.setMasterInsertMix(widget.slotIdx, _dry, _wet);
+    } else {
+      AudioEngine.instance.setTrackPhaserParams(
+        widget.trackIdx ?? 0,
+        widget.slotIdx,
+        _rate,
+        _depth,
+        _freq,
+        _feedback,
+        _stereo,
+      );
+      AudioEngine.instance.setTrackInsertMix(
+        widget.trackIdx ?? 0,
+        widget.slotIdx,
+        _dry,
+        _wet,
+      );
+    }
+  }
+
+  String _rateLabel() =>
+      '${(0.05 * math.pow(100.0, _rate)).toStringAsFixed(2)} Hz';
+  String _depthLabel() => '${(_depth * 100.0).toStringAsFixed(0)} %';
+  String _freqLabel() {
+    final hz = 200.0 * math.pow(20.0, _freq);
+    return hz >= 1000
+        ? '${(hz / 1000).toStringAsFixed(1)} kHz'
+        : '${hz.toStringAsFixed(0)} Hz';
+  }
+  String _feedbackLabel() => '${(_feedback * 100.0).toStringAsFixed(0)} %';
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+    return SafeArea(
+      top: false,
+      child: Container(
+        color: kBgColor,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(12, 16, 12, bottomInset + 28),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 20),
+            decoration: BoxDecoration(
+              color: kBgTrackHeader,
+              border: Border.all(color: kColInactive.withAlpha(80)),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'PHASER',
+                          style: kStyleHeader.copyWith(
+                            fontSize: 18,
+                            color: _bypass ? kColInactive : kColAccent,
+                            letterSpacing: 1.8,
+                          ),
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: _toggleBypass,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: (_bypass ? kColInactive : kColAccent)
+                                .withAlpha(40),
+                            border: Border.all(
+                              color: _bypass ? kColInactive : kColAccent,
+                            ),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                          child: Text(
+                            _bypass ? 'BYP' : 'ON',
+                            style: kStyleHeader.copyWith(
+                              fontSize: 10,
+                              color: _bypass ? kColInactive : kColAccent,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 18),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'STEREO',
+                        style: kStyleBase.copyWith(
+                          fontSize: 11,
+                          color: kColInactive,
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: () {
+                          setState(() => _stereo = _stereo == 0 ? 1 : 0);
+                          _updateParams();
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: (_stereo == 1 ? kColAccent : kColInactive)
+                                .withAlpha(40),
+                            border: Border.all(
+                              color: _stereo == 1 ? kColAccent : kColInactive,
+                            ),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                          child: Text(
+                            _stereo == 1 ? 'STEREO' : 'MONO',
+                            style: kStyleHeader.copyWith(
+                              fontSize: 10,
+                              color: _stereo == 1 ? kColAccent : kColInactive,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 28),
+                  child: _ReverbSlider(
+                    label: 'RATE',
+                    value: _rate,
+                    displayText: _rateLabel(),
+                    onChanged: (v) {
+                      setState(() => _rate = v);
+                      _updateParams();
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 28),
+                  child: _ReverbSlider(
+                    label: 'DEPTH',
+                    value: _depth,
+                    displayText: _depthLabel(),
+                    onChanged: (v) {
+                      setState(() => _depth = v);
+                      _updateParams();
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 28),
+                  child: _ReverbSlider(
+                    label: 'FREQ',
+                    value: _freq,
+                    displayText: _freqLabel(),
+                    onChanged: (v) {
+                      setState(() => _freq = v);
+                      _updateParams();
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 28),
+                  child: _ReverbSlider(
+                    label: 'FEEDBACK',
+                    value: (_feedback + 1.0) / 2.0,
+                    displayText: _feedbackLabel(),
+                    onChanged: (v) {
+                      setState(() => _feedback = v * 2.0 - 1.0);
+                      _updateParams();
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 28),
+                  child: _ReverbSlider(
+                    label: 'DRY',
+                    value: _dry,
+                    onChanged: (v) {
+                      setState(() => _dry = v);
+                      _updateParams();
+                    },
+                  ),
+                ),
+                _ReverbSlider(
+                  label: 'WET',
+                  value: _wet,
+                  onChanged: (v) {
+                    setState(() => _wet = v);
+                    _updateParams();
+                  },
+                ),
+                _DeleteInsertButton(onDelete: widget.onDelete),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 
 class _SidechainEffectEditor extends StatefulWidget {
   final bool onMaster;

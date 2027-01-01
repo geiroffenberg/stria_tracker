@@ -111,6 +111,38 @@ As with other inserts, `F[S]0` restores the saved mixer snapshot,
 
 ---
 
+## Phaser
+
+A classic six-stage phaser. It shifts the phase of the sound and mixes it with
+the dry signal, creating notches that sweep up and down. Great on pads,
+chords, guitars and hi-hats.
+
+| Parameter | Range | Description |
+|---|---|---|
+| Rate | 0.05–5 Hz | Sweep speed (default 0.25 Hz) |
+| Depth | 0–100% | Sweep width, up to ±2 octaves (default 70%) |
+| Freq | 200 Hz–4 kHz | Centre of the sweep (default 663 Hz) |
+| Feedback | -100% to +100% | Resonance; positive and negative give different colours |
+| Stereo | mono/stereo | Stereo offsets the right channel's sweep by 90° |
+| Dry | 0–1 | Unprocessed signal (default 0.5) |
+| Wet | 0–1 | Phase-shifted signal (default 0.5) |
+
+Keep Dry and Wet equal for the deepest notches. Full Wet with no Dry gives a
+subtle vibrato-like sound instead. High feedback makes the sweep sharper and
+louder.
+
+Pattern commands (`S` is the insert slot, 1-6):
+
+| Command | Control |
+|---|---|
+| `F[S]2` | Stereo: 00=mono, 01-99=stereo |
+| `F[S]3` | Rate: 00=0.05 Hz, 99=5 Hz |
+| `F[S]4` | Depth |
+| `F[S]5` | Centre freq: 00=200 Hz, 99=4 kHz |
+| `F[S]8` | Feedback: 00=-100%, 49/50=near zero, 99=+100% |
+
+---
+
 ## Clipper (formerly Limiter)
 
 The insert previously labelled **Limiter** is now labelled **Clipper** to match

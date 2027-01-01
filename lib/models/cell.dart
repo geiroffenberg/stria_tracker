@@ -386,6 +386,20 @@ String fxInsertFunctionNameForEffect(String? effectName, int function) {
           if (fx == 'FLANGER') return 'Feedback';
       }
       break;
+    case 'PHASER':
+      switch (function) {
+        case 2:
+          return 'Stereo mode';
+        case 3:
+          return 'Rate';
+        case 4:
+          return 'Depth';
+        case 5:
+          return 'Center freq';
+        case 8:
+          return 'Feedback';
+      }
+      break;
     case 'EQ-5':
       switch (function) {
         case 3: return 'Bass gain';
@@ -444,6 +458,18 @@ String fxInsertFunctionHintForEffect(String? effectName, int function) {
   final fx = (effectName ?? '').toUpperCase();
   if (fx == 'FLANGER' && function == 8) {
     return '$name - 00=-95%, 49/50=near zero, 99=+95% (ends clamped)';
+  }
+  if (fx == 'PHASER') {
+    switch (function) {
+      case 2:
+        return '$name - 00=mono, 01-99=stereo';
+      case 3:
+        return '$name - 00=0.05 Hz, 99=5 Hz';
+      case 5:
+        return '$name - 00=200 Hz, 99=4 kHz';
+      case 8:
+        return '$name - 00=-100%, 49/50=near zero, 99=+100%';
+    }
   }
   if (fx == 'EQ-5' && {3, 4, 5, 8, 9}.contains(function)) {
     return '$name - 00=-10 dB, 49/50=near zero, 99=+10 dB';
@@ -585,6 +611,20 @@ String fxInsertFunctionShortLabelForEffect(String? effectName, int function) {
           if (fx == 'FLANGER') return 'FDBK';
       }
       break;
+    case 'PHASER':
+      switch (function) {
+        case 2:
+          return 'STEREO';
+        case 3:
+          return 'RATE';
+        case 4:
+          return 'DEPTH';
+        case 5:
+          return 'FREQ';
+        case 8:
+          return 'FDBK';
+      }
+      break;
     case 'EQ-5':
       switch (function) {
         case 3: return 'BASS';
@@ -666,6 +706,7 @@ bool fxInsertFunctionIsUsedForEffect(String? effectName, int function) {
     case 'LIMITER':
       return function == 3;
     case 'FLANGER':
+    case 'PHASER':
       return (function >= 2 && function <= 5) || function == 8;
     case 'EQ-5':
       return (function >= 3 && function <= 5) || function == 8 || function == 9;

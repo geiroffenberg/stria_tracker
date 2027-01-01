@@ -245,6 +245,13 @@ void resetMaximizerState(InsertEffect& fx) {
     fx.mxGainEnv = 1.0f;
 }
 
+void resetPhaserState(InsertEffect& fx) {
+    fx.phsStateL.fill(0.0f);
+    fx.phsStateR.fill(0.0f);
+    fx.phsLastL = fx.phsLastR = 0.0f;
+    fx.phsLfoPh = 0.0f;
+}
+
 void resetInsertHistory(InsertEffect& fx) {
     fx.reverb.setmode(0.0f);
     fx.reverb.mute();
@@ -268,6 +275,7 @@ void resetInsertHistory(InsertEffect& fx) {
     std::memset(fx.eqZy, 0, sizeof(fx.eqZy));
     fx.cmpEnvL = fx.cmpEnvR = fx.scEnv = 0.0f;
     resetMaximizerState(fx);
+    resetPhaserState(fx);
 }
 
 void applyInsertFxCommand(InsertEffect& fx, int function, int value) {
@@ -342,6 +350,7 @@ void applyInsertFxCommand(InsertEffect& fx, int function, int value) {
         if (fx.type == 11) fx.dryLevel = 0.0f;
         if (fx.type == 9) fx.dryLevel = 1.0f;
         if (fx.type == 12) fx.dryLevel = 0.0f;
+        if (fx.type == 13) fx.dryLevel = fx.wetLevel = 0.5f;
         // Compressor defaults
         fx.cmpThreshold = 0.7f; fx.cmpRatio   = 0.2f;
         fx.cmpAttack    = 0.1f; fx.cmpRelease = 0.2f;
@@ -359,6 +368,13 @@ void applyInsertFxCommand(InsertEffect& fx, int function, int value) {
         fx.mxCeiling = 0.975f;
         fx.mxRelease = 0.5f;
         resetMaximizerState(fx);
+        // Phaser defaults
+        fx.phsRate     = 0.35f;
+        fx.phsDepth    = 0.7f;
+        fx.phsFreq     = 0.4f;
+        fx.phsFeedback = 0.0f;
+        fx.phsStereo   = 0;
+        resetPhaserState(fx);
         return;
     }
     switch (function) {
@@ -505,6 +521,16 @@ void applyInsertFxCommand(InsertEffect& fx, int function, int value) {
             case 3: fx.mxGain    = fxValueToUnit(value); break;
             case 4: fx.mxCeiling = fxValueToUnit(value); break;
             case 5: fx.mxRelease = fxValueToUnit(value); break;
+            default: break;
+        }
+    } else if (fx.type == 13) {
+        // Phaser
+        switch (function) {
+            case 2: fx.phsStereo   = value > 0 ? 1 : 0; break;
+            case 3: fx.phsRate     = fxValueToUnit(value); break;
+            case 4: fx.phsDepth    = fxValueToUnit(value); break;
+            case 5: fx.phsFreq     = fxValueToUnit(value); break;
+            case 8: fx.phsFeedback = fxValueToUnit(value) * 2.0f - 1.0f; break;
             default: break;
         }
     }
@@ -2174,6 +2200,7 @@ void AudioEngine::setMasterInsertEffect(int slotIdx, int effectType, float initi
     fx.scRelease = 0.3f;
     fx.scEnv = 0.0f;
     resetMaximizerState(fx);
+    resetPhaserState(fx);
 }
 
 void AudioEngine::setMasterInsertMix(int slotIdx, float dryLevel, float wetLevel) {
@@ -2315,6 +2342,7 @@ void AudioEngine::setTrackInsertEffect(int trackIdx, int slotIdx, int effectType
     fx.scRelease = 0.3f;
     fx.scEnv = 0.0f;
     resetMaximizerState(fx);
+    resetPhaserState(fx);
 }
 
 void AudioEngine::setTrackInsertMix(int trackIdx, int slotIdx, float dryLevel, float wetLevel) {
@@ -2576,6 +2604,30 @@ void AudioEngine::setMasterMaximizerParams(int slotIdx, float gain, float ceilin
     if (slotIdx < 0 || slotIdx >= kMaxInsertSlots) return;
     std::lock_guard<std::mutex> lock(mVoiceMutex);
     applyMaximizerParams(mMasterInserts[slotIdx], gain, ceiling, release);
+}
+
+static void applyPhaserParams(InsertEffect& fx, float rate, float depth, float freq,
+                              float feedback, int stereo) {
+    fx.phsRate     = std::clamp(rate,     0.0f,  1.0f);
+    fx.phsDepth    = std::clamp(depth,    0.0f,  1.0f);
+    fx.phsFreq     = std::clamp(freq,     0.0f,  1.0f);
+    fx.phsFeedback = std::clamp(feedback, -1.0f, 1.0f);
+    fx.phsStereo   = stereo ? 1 : 0;
+}
+
+void AudioEngine::setTrackPhaserParams(int trackIdx, int slotIdx, float rate, float depth,
+                                       float freq, float feedback, int stereo) {
+    if (trackIdx < 0 || trackIdx >= kMaxVoices) return;
+    if (slotIdx < 0 || slotIdx >= kMaxInsertSlots) return;
+    std::lock_guard<std::mutex> lock(mVoiceMutex);
+    applyPhaserParams(mTrackInserts[trackIdx][slotIdx], rate, depth, freq, feedback, stereo);
+}
+
+void AudioEngine::setMasterPhaserParams(int slotIdx, float rate, float depth, float freq,
+                                        float feedback, int stereo) {
+    if (slotIdx < 0 || slotIdx >= kMaxInsertSlots) return;
+    std::lock_guard<std::mutex> lock(mVoiceMutex);
+    applyPhaserParams(mMasterInserts[slotIdx], rate, depth, freq, feedback, stereo);
 }
 
 static void applySidechainParams(InsertEffect& fx, int sourceTrack,
@@ -3134,6 +3186,49 @@ void AudioEngine::processEffects(float* outL, float* outR, int numFrames, Insert
                 const float wR = std::clamp(dR * g, -ceiling, ceiling);
                 outL[i] = dL * fx.dryLevel + wL * fx.wetLevel;
                 outR[i] = dR * fx.dryLevel + wR * fx.wetLevel;
+            }
+        } else if (fx.type == 13) {
+            // ── Phaser: all-pass chain swept by a sine LFO, with feedback ──
+            // Mixing the phase-shifted (wet) signal with dry creates moving
+            // notches. All-pass stages have unity gain, so |feedback| < 1 is stable;
+            // full-scale feedback is capped at 0.8 to keep resonant peaks tame.
+            const float sr = mCachedSampleRate > 0.0f ? mCachedSampleRate : 48000.0f;
+            constexpr float kTwoPi = 6.28318530718f;
+            constexpr float kPi = 3.14159265359f;
+            const float lfoHz = 0.05f * std::pow(100.0f, fx.phsRate);
+            const float phaseInc = kTwoPi * lfoHz / sr;
+            const float centerHz = 200.0f * std::pow(20.0f, fx.phsFreq);
+            const float octaves = fx.phsDepth * 2.0f;
+            const float maxHz = sr * 0.45f;
+            const float fb = std::clamp(fx.phsFeedback, -1.0f, 1.0f) * 0.8f;
+            auto coef = [&](float mod) {
+                const float fc = std::clamp(centerHz * std::exp2(mod * octaves), 20.0f, maxHz);
+                const float t = std::tan(kPi * fc / sr);
+                return (t - 1.0f) / (t + 1.0f);
+            };
+            auto allpassChain = [](float x, std::array<float, InsertEffect::kPhaserStages>& st, float a) {
+                for (float& s : st) {
+                    const float y = a * x + s;
+                    s = x - a * y;
+                    x = y;
+                }
+                return x;
+            };
+            for (int i = 0; i < numFrames; ++i) {
+                const float inL = outL[i];
+                const float inR = outR[i];
+                const float aL = coef(std::sin(fx.phsLfoPh));
+                const float aR = fx.phsStereo ? coef(std::sin(fx.phsLfoPh + kPi * 0.5f)) : aL;
+                float wL = allpassChain(inL + fb * fx.phsLastL, fx.phsStateL, aL);
+                float wR = allpassChain(inR + fb * fx.phsLastR, fx.phsStateR, aR);
+                if (std::fabs(wL) < 1e-20f) wL = 0.0f;
+                if (std::fabs(wR) < 1e-20f) wR = 0.0f;
+                fx.phsLastL = wL;
+                fx.phsLastR = wR;
+                outL[i] = inL * fx.dryLevel + wL * fx.wetLevel;
+                outR[i] = inR * fx.dryLevel + wR * fx.wetLevel;
+                fx.phsLfoPh += phaseInc;
+                if (fx.phsLfoPh >= kTwoPi) fx.phsLfoPh -= kTwoPi;
             }
         }
     }

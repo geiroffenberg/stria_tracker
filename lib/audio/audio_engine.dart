@@ -747,6 +747,33 @@ class AudioEngine {
     });
   }
 
+  Future<void> setTrackPhaserParams(int trackIdx, int slotIdx, double rate,
+      double depth, double freq, double feedback, int stereo) async {
+    if (!_initialised) return;
+    await _channel.invokeMethod('setTrackPhaserParams', {
+      'trackIdx': trackIdx,
+      'slotIdx': slotIdx,
+      'rate': rate,
+      'depth': depth,
+      'freq': freq,
+      'feedback': feedback,
+      'stereo': stereo,
+    });
+  }
+
+  Future<void> setMasterPhaserParams(int slotIdx, double rate, double depth,
+      double freq, double feedback, int stereo) async {
+    if (!_initialised) return;
+    await _channel.invokeMethod('setMasterPhaserParams', {
+      'slotIdx': slotIdx,
+      'rate': rate,
+      'depth': depth,
+      'freq': freq,
+      'feedback': feedback,
+      'stereo': stereo,
+    });
+  }
+
   Future<void> setTrackSidechainParams(int trackIdx, int slotIdx,
       int sourceTrack, double threshold, double duck, double attack,
       double release) async {

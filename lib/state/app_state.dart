@@ -1813,6 +1813,51 @@ class AppState extends ChangeNotifier {
               d('release', 0.5),
             );
           }
+        case 'PHASER':
+          final typeCode = 13;
+          final wet = d('wet', 0.5);
+          if (onMaster) {
+            await AudioEngine.instance.setMasterInsertEffect(
+              slot,
+              typeCode,
+              wet,
+            );
+            await AudioEngine.instance.setMasterInsertMix(
+              slot,
+              d('dry', 0.5),
+              wet,
+            );
+            await AudioEngine.instance.setMasterPhaserParams(
+              slot,
+              d('rate', 0.35),
+              d('depth', 0.7),
+              d('freq', 0.4),
+              d('feedback', 0.0),
+              i('stereo', 0),
+            );
+          } else {
+            await AudioEngine.instance.setTrackInsertEffect(
+              trackIdx!,
+              slot,
+              typeCode,
+              wet,
+            );
+            await AudioEngine.instance.setTrackInsertMix(
+              trackIdx,
+              slot,
+              d('dry', 0.5),
+              wet,
+            );
+            await AudioEngine.instance.setTrackPhaserParams(
+              trackIdx,
+              slot,
+              d('rate', 0.35),
+              d('depth', 0.7),
+              d('freq', 0.4),
+              d('feedback', 0.0),
+              i('stereo', 0),
+            );
+          }
         case 'SIDECHAIN':
           final typeCode = 10;
           final wet = d('wet', 1.0);

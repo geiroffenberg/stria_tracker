@@ -493,6 +493,19 @@ struct InsertEffect {
     float mxPeakEnv  = 0.0f;
     float mxGainEnv  = 1.0f;
 
+    // Phaser (type == 13) — first-order all-pass stages swept by a sine LFO.
+    static constexpr int kPhaserStages = 6;
+    float phsRate     = 0.35f; // 0..1 → 0.05..5 Hz (log)
+    float phsDepth    = 0.7f;  // 0..1 → 0..±2 octave sweep
+    float phsFreq     = 0.4f;  // 0..1 → 200..4000 Hz centre (log)
+    float phsFeedback = 0.0f;  // -1..1 (scaled to ±0.8 loop gain)
+    int   phsStereo   = 0;     // 0=mono LFO, 1=stereo (R LFO 90° offset)
+    float phsLfoPh    = 0.0f;
+    std::array<float, kPhaserStages> phsStateL{};
+    std::array<float, kPhaserStages> phsStateR{};
+    float phsLastL    = 0.0f;
+    float phsLastR    = 0.0f;
+
     // Sidechain Ducker (type == 10) — listens to another track's raw signal
     // (captured once per callback into AudioEngine::mSidechainSnapshotL/R,
     // see processEffects()) and reduces THIS slot's own signal in response.
@@ -727,6 +740,8 @@ public:
     void setMasterCompressorParams(int slotIdx, float threshold, float ratio, float attack, float release, float makeup, int knee);
     void setTrackMaximizerParams(int trackIdx, int slotIdx, float gain, float ceiling, float release);
     void setMasterMaximizerParams(int slotIdx, float gain, float ceiling, float release);
+    void setTrackPhaserParams(int trackIdx, int slotIdx, float rate, float depth, float freq, float feedback, int stereo);
+    void setMasterPhaserParams(int slotIdx, float rate, float depth, float freq, float feedback, int stereo);
 
     /// Configure sidechain ducker parameters on a track/master insert effect slot (type 10).
     /// sourceTrack: 0-15 = track index to listen to; -1 = none selected (pass-through, no ducking).

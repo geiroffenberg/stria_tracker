@@ -817,6 +817,7 @@ Effect-specific functions:
 | Clipper | — | Input gain | — | — | — | — |
 | Chorus | Stereo (00=mono, 01–99=stereo) | Rate | Depth | Delay | — | — |
 | Flanger | Stereo (00=mono, 01–99=stereo) | Rate | Depth | Delay | Feedback (00=-95%, 49/50≈0, 99=+95%) | — |
+| Phaser | Stereo (00=mono, 01–99=stereo) | Rate (0.05–5 Hz) | Depth | Centre freq (200 Hz–4 kHz) | Feedback (00=-100%, 49/50≈0, 99=+100%) | — |
 | EQ | — | Low gain | Mid gain | High gain | — | — |
 | EQ-5 | — | Bass | Presence | Air | Warmth | Clarity |
 | Compressor | Knee (00=hard, 01–99=soft) | Threshold | Ratio | Makeup gain | Attack | Release |
