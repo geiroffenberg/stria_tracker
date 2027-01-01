@@ -676,6 +676,10 @@ public:
     /// Configure delay parameters on a track insert effect slot (type 1).
     void setTrackDelayParams(int trackIdx, int slotIdx, float timeMs, float feedback, float hpCutoff, bool sync);
 
+    /// Change only the time of a delay insert (trackIdx < 0 = master). Other
+    /// delay params, including pattern-command changes, are left untouched.
+    void setInsertDelayTime(int trackIdx, int slotIdx, float timeMs);
+
     /// Configure filter parameters on a track insert effect slot (type 2).
     void setTrackFilterParams(int trackIdx, int slotIdx, float cutoff, float resonance, int mode);
     void setMasterFilterParams(int slotIdx, float cutoff, float resonance, int mode);

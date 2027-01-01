@@ -11,6 +11,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import '../audio/aiff_to_wav.dart';
 import '../audio/audio_engine.dart';
+import '../audio/delay_sync.dart';
 import '../audio/wav_encoder.dart';
 import '../audio/wav_format.dart';
 import '../models/cell.dart';
@@ -644,6 +645,59 @@ class AppState extends ChangeNotifier {
   List<List<String?>> get trackInsertEffectNames => _trackInsertEffectNames;
   Map<String, dynamic> get insertSnapshot => _insertSnapshot;
   void setInsertSnapshot(Map<String, dynamic> v) => _insertSnapshot = v;
+
+  // Tempo that SYNC delays were last resolved against (see
+  // _resyncTempoDelaysIfNeeded).
+  double? _syncedDelayBpm;
+  int? _syncedDelayLpb;
+
+  @override
+  void notifyListeners() {
+    _resyncTempoDelaysIfNeeded();
+    super.notifyListeners();
+  }
+
+  /// Keeps SYNC delays locked to the grid when the current tempo changes
+  /// (BPM/LPB edits, undo, pattern switches, song playback, loading).
+  /// Only the delay time is touched, so feedback etc. set by pattern
+  /// commands survive.
+  void _resyncTempoDelaysIfNeeded() {
+    if (_currentPatternIndex < 0 ||
+        _currentPatternIndex >= song.patterns.length) {
+      return;
+    }
+    final newBpm = bpm;
+    final newLpb = linesPerBeat;
+    if (newBpm == _syncedDelayBpm && newLpb == _syncedDelayLpb) return;
+    _syncedDelayBpm = newBpm;
+    _syncedDelayLpb = newLpb;
+
+    void resync(Object? slotData, int trackIdx, int slot) {
+      if (slotData is! Map<String, dynamic>) return;
+      if (slotData['type'] != 'DELAY' || slotData['sync'] != true) return;
+      final rows = (slotData['delayRows'] as num?)?.toInt() ?? 8;
+      final ms = delayMsForRows(rows, newBpm, newLpb);
+      slotData['timeMs'] = ms;
+      unawaited(AudioEngine.instance.setInsertDelayTime(trackIdx, slot, ms));
+    }
+
+    final masterData = _insertSnapshot['master'];
+    if (masterData is List) {
+      for (int s = 0; s < masterData.length; s++) {
+        resync(masterData[s], -1, s);
+      }
+    }
+    final trackData = _insertSnapshot['tracks'];
+    if (trackData is List) {
+      for (int t = 0; t < trackData.length; t++) {
+        final row = trackData[t];
+        if (row is! List) continue;
+        for (int s = 0; s < row.length; s++) {
+          resync(row[s], t, s);
+        }
+      }
+    }
+  }
 
   /// Resets queued by F[S]0 pattern commands. Mixer screen drains this list
   /// by re-sending its current slider values to native, then calls [clearInsertResets].
@@ -1288,6 +1342,9 @@ class AppState extends ChangeNotifier {
         case 'DELAY':
           final typeCode = 1;
           final wet = d('wet', 0.35);
+          final timeMs = b('sync', false)
+              ? delayMsForRows(i('delayRows', 8), bpm, linesPerBeat)
+              : d('timeMs', 375.0);
           if (onMaster) {
             await AudioEngine.instance.setMasterInsertEffect(
               slot,
@@ -1301,7 +1358,7 @@ class AppState extends ChangeNotifier {
             );
             await AudioEngine.instance.setMasterDelayParams(
               slot,
-              d('timeMs', 375.0),
+              timeMs,
               d('feedback', 0.4),
               d('hpCutoff', 0.0),
               b('sync', false),
@@ -1322,7 +1379,7 @@ class AppState extends ChangeNotifier {
             await AudioEngine.instance.setTrackDelayParams(
               trackIdx,
               slot,
-              d('timeMs', 375.0),
+              timeMs,
               d('feedback', 0.4),
               d('hpCutoff', 0.0),
               b('sync', false),

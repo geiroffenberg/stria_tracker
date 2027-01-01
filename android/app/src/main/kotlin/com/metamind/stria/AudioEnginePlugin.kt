@@ -429,6 +429,13 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
                 if (enginePtr != 0L) nativeSetTrackDelayParams(enginePtr, trackIdx, slotIdx, timeMs.toFloat(), feedback.toFloat(), hpCutoff.toFloat(), sync)
                 result.success(null)
             }
+            "setInsertDelayTime" -> {
+                val trackIdx = call.argument<Int>("trackIdx") ?: -1
+                val slotIdx  = call.argument<Int>("slotIdx") ?: 0
+                val timeMs   = call.argument<Double>("timeMs") ?: 375.0
+                if (enginePtr != 0L) nativeSetInsertDelayTime(enginePtr, trackIdx, slotIdx, timeMs.toFloat())
+                result.success(null)
+            }
             "setTrackFilterParams" -> {
                 val trackIdx  = call.argument<Int>("trackIdx") ?: 0
                 val slotIdx   = call.argument<Int>("slotIdx") ?: 0
@@ -856,6 +863,7 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
     private external fun nativeSetTrackReverbParams(ptr: Long, trackIdx: Int, slotIdx: Int, roomSize: Float, damp: Float, width: Float, freeze: Boolean)
     private external fun nativeSetMasterDelayParams(ptr: Long, slotIdx: Int, timeMs: Float, feedback: Float, hpCutoff: Float, sync: Boolean)
     private external fun nativeSetTrackDelayParams(ptr: Long, trackIdx: Int, slotIdx: Int, timeMs: Float, feedback: Float, hpCutoff: Float, sync: Boolean)
+    private external fun nativeSetInsertDelayTime(ptr: Long, trackIdx: Int, slotIdx: Int, timeMs: Float)
     private external fun nativeSetTrackFilterParams(ptr: Long, trackIdx: Int, slotIdx: Int, cutoff: Float, resonance: Float, mode: Int)
     private external fun nativeSetMasterFilterParams(ptr: Long, slotIdx: Int, cutoff: Float, resonance: Float, mode: Int)
     private external fun nativeSetTrackDistortionParams(ptr: Long, trackIdx: Int, slotIdx: Int, drive: Float, tone: Float, distType: Int)

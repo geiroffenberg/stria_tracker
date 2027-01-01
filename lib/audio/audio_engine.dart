@@ -495,6 +495,16 @@ class AudioEngine {
     });
   }
 
+  /// Change only the time of a delay insert ([trackIdx] -1 = master).
+  Future<void> setInsertDelayTime(int trackIdx, int slotIdx, double timeMs) async {
+    if (!_initialised) return;
+    await _channel.invokeMethod('setInsertDelayTime', {
+      'trackIdx': trackIdx,
+      'slotIdx': slotIdx,
+      'timeMs': timeMs,
+    });
+  }
+
   /// Configure filter parameters on a track insert effect slot (type 2).
   Future<void> setTrackFilterParams(int trackIdx, int slotIdx, double cutoff, double resonance, int mode) async {
     if (!_initialised) return;

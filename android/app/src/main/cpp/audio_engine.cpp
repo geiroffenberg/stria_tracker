@@ -2350,6 +2350,15 @@ void AudioEngine::setTrackDelayParams(int trackIdx, int slotIdx, float timeMs, f
     mTrackInserts[trackIdx][slotIdx].delaySync     = sync;
 }
 
+void AudioEngine::setInsertDelayTime(int trackIdx, int slotIdx, float timeMs) {
+    if (slotIdx < 0 || slotIdx >= kMaxInsertSlots) return;
+    if (trackIdx >= kMaxVoices) return;
+    std::lock_guard<std::mutex> lock(mVoiceMutex);
+    auto& fx = trackIdx < 0 ? mMasterInserts[slotIdx] : mTrackInserts[trackIdx][slotIdx];
+    if (fx.type != 1) return;
+    fx.delayTimeMs = std::clamp(timeMs, 1.0f, 2000.0f);
+}
+
 void AudioEngine::setTrackFilterParams(int trackIdx, int slotIdx, float cutoff, float resonance, int mode) {
     if (trackIdx < 0 || trackIdx >= kMaxVoices) return;
     if (slotIdx < 0 || slotIdx >= kMaxInsertSlots) return;

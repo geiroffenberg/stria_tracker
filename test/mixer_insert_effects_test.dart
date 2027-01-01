@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stria/audio/audio_engine.dart';
+import 'package:stria/audio/delay_sync.dart';
 import 'package:stria/models/cell.dart';
+import 'package:stria/models/pattern_model.dart';
 import 'package:stria/screens/mixer_screen.dart';
 import 'package:stria/state/app_state.dart';
 
@@ -135,6 +137,84 @@ void main() {
     } finally {
       state.dispose();
       // Flush the settings write started by save/load before removing its directory.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(paths, null);
+      await directory.delete(recursive: true);
+    }
+  });
+
+  List<Map> delayTimeCalls() => [
+    for (final c in calls)
+      if (c.method == 'setInsertDelayTime') c.arguments as Map,
+  ];
+
+  test('SYNC delays follow tempo changes; FREE delays are untouched', () async {
+    final state = AppState();
+    state.setBpm(120);
+    final lpb = state.linesPerBeat;
+    state.setInsertSnapshot({
+      'master': [
+        {'type': 'DELAY', 'sync': true, 'delayRows': 4, 'timeMs': 999.0},
+      ],
+      'tracks': [
+        [
+          null,
+          {'type': 'DELAY', 'sync': true, 'delayRows': 2, 'timeMs': 999.0},
+          {'type': 'DELAY', 'sync': false, 'delayRows': 2, 'timeMs': 300.0},
+        ],
+      ],
+    });
+    calls.clear();
+
+    state.setBpm(150);
+    await Future<void>.delayed(Duration.zero);
+    expect(delayTimeCalls(), [
+      {'trackIdx': -1, 'slotIdx': 0, 'timeMs': delayMsForRows(4, 150, lpb)},
+      {'trackIdx': 0, 'slotIdx': 1, 'timeMs': delayMsForRows(2, 150, lpb)},
+    ]);
+    expect(calls.where((c) => c.method.endsWith('DelayParams')), isEmpty);
+    final tracks = state.insertSnapshot['tracks'] as List;
+    expect((tracks[0] as List)[2]['timeMs'], 300.0);
+
+    calls.clear();
+    state.setBpm(150);
+    await Future<void>.delayed(Duration.zero);
+    expect(delayTimeCalls(), isEmpty);
+
+    state.song.patterns.add(
+      PatternModel(name: 'Slow', beats: 4, linesPerBeat: lpb)..bpm = 90,
+    );
+    state.selectPattern(1);
+    await Future<void>.delayed(Duration.zero);
+    expect(delayTimeCalls().first['timeMs'], delayMsForRows(4, 90, lpb));
+    state.dispose();
+  });
+
+  test('song load resolves SYNC delay time from rows at the song tempo', () async {
+    final directory = await Directory.systemTemp.createTemp('stria-delay-');
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(paths, (_) async => directory.path);
+    final state = AppState();
+    try {
+      state.setBpm(100);
+      final slot = {
+        'type': 'DELAY', 'sync': true, 'delayRows': 3, 'timeMs': 999.0,
+        'feedback': 0.5, 'hpCutoff': 0.0, 'dry': 1.0, 'wet': 0.4,
+      };
+      state.setInsertSnapshot({'master': [slot], 'tracks': [[slot]]});
+      expect(await state.saveSong(), isTrue);
+      calls.clear();
+      expect(await state.loadSongByName(state.song.name), isTrue);
+      final expected = delayMsForRows(3, 100, state.linesPerBeat);
+      for (final method in ['setMasterDelayParams', 'setTrackDelayParams']) {
+        final args = calls.lastWhere((c) => c.method == method).arguments as Map;
+        expect(args['timeMs'], expected);
+        expect(args['feedback'], 0.5);
+      }
+    } finally {
+      state.dispose();
       await Future<void>.delayed(const Duration(milliseconds: 50));
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(paths, null);

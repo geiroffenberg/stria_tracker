@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import '../audio/audio_engine.dart';
+import '../audio/delay_sync.dart';
 import '../models/cell.dart' show insertEffectDisplayName;
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -88,17 +89,12 @@ class _DelayUiState {
       delayRows: delayRows ?? this.delayRows,
     );
   }
-}
 
-/// Musical delay-tap time for [rows] pattern rows, using the pattern's BASE
-/// bpm/lines-per-beat (never the per-beat line-count override, and never a
-/// runtime BPM-FX tempo nudge) — so a synced tap always lands on the same
-/// musical grid position no matter what a single beat elsewhere is doing.
-double delayMsForRows(int rows, double bpm, int linesPerBeat) {
-  final safeBpm = bpm <= 0 ? 120.0 : bpm;
-  final safeLpb = linesPerBeat <= 0 ? 4 : linesPerBeat;
-  final msPerRow = 60000.0 / (safeBpm * safeLpb);
-  return (rows * msPerRow).clamp(1.0, 2000.0);
+  /// Time to send to the engine: synced delays always follow the current
+  /// tempo, because [timeMs] may have been resolved at an older BPM.
+  double engineTimeMs(AppState state) => sync
+      ? delayMsForRows(delayRows, state.bpm, state.linesPerBeat)
+      : timeMs;
 }
 
 class _FilterUiState {
@@ -566,6 +562,11 @@ class _MixerScreenState extends State<MixerScreen> {
     setState(() => _meterValues = values);
   }
 
+  double _delayEngineMs(_DelayUiState d) {
+    final state = _boundAppState;
+    return state == null ? d.timeMs : d.engineTimeMs(state);
+  }
+
   /// Called whenever AppState notifies. Drains pending F[S]0 reset requests
   /// by re-sending the current Dart slider values to native, then clears them.
   void _handleInsertResets() {
@@ -597,7 +598,7 @@ class _MixerScreenState extends State<MixerScreen> {
         AudioEngine.instance.setTrackDelayParams(
           trackIdx,
           slotIdx,
-          d.timeMs,
+          _delayEngineMs(d),
           d.feedback,
           d.hpCutoff,
           d.sync,
@@ -1535,7 +1536,7 @@ class _MixerScreenState extends State<MixerScreen> {
         await (onMaster
             ? AudioEngine.instance.setMasterDelayParams(
                 slot,
-                s.timeMs,
+                _delayEngineMs(s),
                 s.feedback,
                 s.hpCutoff,
                 s.sync,
@@ -1543,7 +1544,7 @@ class _MixerScreenState extends State<MixerScreen> {
             : AudioEngine.instance.setTrackDelayParams(
                 trackIdx!,
                 slot,
-                s.timeMs,
+                _delayEngineMs(s),
                 s.feedback,
                 s.hpCutoff,
                 s.sync,
@@ -2484,7 +2485,7 @@ class _MixerScreenState extends State<MixerScreen> {
           await AudioEngine.instance.setTrackDelayParams(
             trackIdx,
             slotIdx,
-            ds.timeMs,
+            _delayEngineMs(ds),
             ds.feedback,
             ds.hpCutoff,
             ds.sync,
@@ -2853,7 +2854,7 @@ class _MixerScreenState extends State<MixerScreen> {
           );
           await AudioEngine.instance.setMasterDelayParams(
             slotIdx,
-            ds.timeMs,
+            _delayEngineMs(ds),
             ds.feedback,
             ds.hpCutoff,
             ds.sync,

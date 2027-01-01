@@ -383,6 +383,12 @@ Java_com_metamind_stria_AudioEnginePlugin_nativeSetTrackDelayParams(
 }
 
 JNIEXPORT void JNICALL
+Java_com_metamind_stria_AudioEnginePlugin_nativeSetInsertDelayTime(
+        JNIEnv*, jobject, jlong ptr, jint trackIdx, jint slotIdx, jfloat timeMs) {
+    reinterpret_cast<AudioEngine*>(ptr)->setInsertDelayTime(trackIdx, slotIdx, timeMs);
+}
+
+JNIEXPORT void JNICALL
 Java_com_metamind_stria_AudioEnginePlugin_nativeSetTrackFilterParams(
         JNIEnv*, jobject, jlong ptr, jint trackIdx, jint slotIdx, jfloat cutoff, jfloat resonance, jint mode) {
     reinterpret_cast<AudioEngine*>(ptr)->setTrackFilterParams(trackIdx, slotIdx, cutoff, resonance, mode);
