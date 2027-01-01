@@ -728,6 +728,11 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
                     return
                 }
                 val stems = call.method == "renderStemsOffline"
+                val bitDepth = call.argument<Int>("bitDepth") ?: 0
+                if (bitDepth !in listOf(0, 16, 24, 32)) {
+                    result.error("bad_args", "Unsupported WAV bit depth", null)
+                    return
+                }
                 val directory = call.argument<String>("directory")
                 val names = if (stems) call.argument<List<String>>("fileNames")
                     else call.argument<String>("fileName")?.let { listOf(it) }
@@ -754,8 +759,8 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
                 Thread {
                     var failure: Exception? = null
                     try {
-                        if (stems) nativeRenderStemsOffline(ptr, paths, 6)
-                        else nativeRenderWavOffline(ptr, paths[0], 6)
+                        if (stems) nativeRenderStemsOffline(ptr, paths, 6, bitDepth)
+                        else nativeRenderWavOffline(ptr, paths[0], 6, bitDepth)
                     } catch (e: Exception) {
                         android.util.Log.e("TrackerAudio", "Audio render failed", e)
                         failure = e
@@ -789,7 +794,7 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
     // ── JNI declarations ─────────────────────────────────────────────────────
 
     private external fun nativeCreate(): Long
-    private external fun nativeRenderStemsOffline(ptr: Long, paths: Array<String>, tailSeconds: Int)
+    private external fun nativeRenderStemsOffline(ptr: Long, paths: Array<String>, tailSeconds: Int, bitDepth: Int)
     private external fun nativeOpen(ptr: Long): Boolean
     private external fun nativeStart(ptr: Long)
     private external fun nativeStop(ptr: Long)
@@ -894,7 +899,7 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
     private external fun nativeGetMeterValues(ptr: Long): FloatArray
     private external fun nativeStartExportTap(ptr: Long)
     private external fun nativeStopExportTap(ptr: Long, outSampleRate: IntArray): FloatArray?
-    private external fun nativeRenderWavOffline(ptr: Long, path: String, tailSeconds: Int)
+    private external fun nativeRenderWavOffline(ptr: Long, path: String, tailSeconds: Int, bitDepth: Int)
     private external fun nativeSetSendRouting(ptr: Long, routing: IntArray)
     private external fun nativeDispose(ptr: Long)
 

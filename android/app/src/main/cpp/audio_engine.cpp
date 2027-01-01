@@ -5151,13 +5151,18 @@ std::vector<float> AudioEngine::stopExportTap(int& outSampleRate) {
 
 std::vector<float> AudioEngine::renderOffline(int& outSampleRate, int maxTailSeconds,
                                              const std::vector<std::string>& stemPaths,
-                                             const std::string& masterPath) {
+                                             const std::string& masterPath,
+                                             int bitDepth) {
     const bool stems = !stemPaths.empty();
     const bool masterFile = !masterPath.empty();
     const bool files = stems || masterFile;
-    if ((stems && masterFile) || (files && (maxTailSeconds < 0 || maxTailSeconds > 6))) {
+    if ((stems && masterFile) || (files && (maxTailSeconds < 0 || maxTailSeconds > 6)) ||
+        (bitDepth != 0 && bitDepth != 16 && bitDepth != 24 && bitDepth != 32)) {
         throw std::invalid_argument("Invalid offline export output or tail");
     }
+    if (bitDepth == 0) bitDepth = stems ? 32 : 16;
+    const auto wavFormat = bitDepth == 16 ? WavWriter::Format::Pcm16
+        : bitDepth == 24 ? WavWriter::Format::Pcm24 : WavWriter::Format::Float32;
     if (stems && stemPaths.size() != kMaxVoices) {
         throw std::invalid_argument("Expected one stem path per mixer track");
     }
@@ -5225,7 +5230,7 @@ std::vector<float> AudioEngine::renderOffline(int& outSampleRate, int maxTailSec
             }
             if (masterFile) {
                 masterWriter = std::make_unique<WavWriter>(
-                    masterPath, outSampleRate, WavWriter::Format::Pcm16, /*dither=*/true);
+                    masterPath, outSampleRate, wavFormat, /*dither=*/bitDepth == 16);
             }
             if (stems) {
                 bool anyStem = false;
@@ -5234,7 +5239,8 @@ std::vector<float> AudioEngine::renderOffline(int& outSampleRate, int maxTailSec
                     if (mTrackSendChannel[t] != 0) {
                         throw std::runtime_error("Only tracks routed to Master can be exported");
                     }
-                    writers[t] = std::make_unique<WavWriter>(stemPaths[t], outSampleRate);
+                    writers[t] = std::make_unique<WavWriter>(
+                        stemPaths[t], outSampleRate, wavFormat, /*dither=*/bitDepth == 16);
                     anyStem = true;
                 }
                 if (!anyStem) throw std::runtime_error("No tracks are routed to Master");

@@ -570,7 +570,7 @@ Java_com_metamind_stria_AudioEnginePlugin_nativeStopExportTap(
 
 JNIEXPORT void JNICALL
 Java_com_metamind_stria_AudioEnginePlugin_nativeRenderWavOffline(
-        JNIEnv* env, jobject, jlong ptr, jstring path, jint tailSeconds) {
+        JNIEnv* env, jobject, jlong ptr, jstring path, jint tailSeconds, jint bitDepth) {
     const char* text = env->GetStringUTFChars(path, nullptr);
     if (!text) return; // JVM has raised an allocation exception.
     try {
@@ -578,7 +578,7 @@ Java_com_metamind_stria_AudioEnginePlugin_nativeRenderWavOffline(
         env->ReleaseStringUTFChars(path, text);
         text = nullptr;
         int sampleRate = 48000;
-        reinterpret_cast<AudioEngine*>(ptr)->renderOffline(sampleRate, tailSeconds, {}, masterPath);
+        reinterpret_cast<AudioEngine*>(ptr)->renderOffline(sampleRate, tailSeconds, {}, masterPath, bitDepth);
     } catch (const std::exception& e) {
         if (text) env->ReleaseStringUTFChars(path, text);
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), e.what());
@@ -587,7 +587,7 @@ Java_com_metamind_stria_AudioEnginePlugin_nativeRenderWavOffline(
 
 JNIEXPORT void JNICALL
 Java_com_metamind_stria_AudioEnginePlugin_nativeRenderStemsOffline(
-        JNIEnv* env, jobject, jlong ptr, jobjectArray paths, jint tailSeconds) {
+        JNIEnv* env, jobject, jlong ptr, jobjectArray paths, jint tailSeconds, jint bitDepth) {
     try {
         std::vector<std::string> stemPaths;
         const auto count = env->GetArrayLength(paths);
@@ -600,7 +600,7 @@ Java_com_metamind_stria_AudioEnginePlugin_nativeRenderStemsOffline(
             env->DeleteLocalRef(path);
         }
         int sampleRate = 48000;
-        reinterpret_cast<AudioEngine*>(ptr)->renderOffline(sampleRate, tailSeconds, stemPaths);
+        reinterpret_cast<AudioEngine*>(ptr)->renderOffline(sampleRate, tailSeconds, stemPaths, {}, bitDepth);
     } catch (const std::exception& e) {
         env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), e.what());
     }

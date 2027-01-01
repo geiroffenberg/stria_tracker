@@ -205,8 +205,7 @@ The top-right menu provides:
 | Save Song | Write the project to the project folder |
 | Load Song | Open a scrollable list of saved projects in a bottom sheet; tap a name to load |
 | Choose Project Folder | Set the root folder where projects are saved |
-| Export WAV | Bounce the full song to a stereo WAV file |
-| Export Stems | Export master-routed track buses as separate stereo float WAV files |
+| Export… | Open the Export window: full-song mix or stems, as 16-bit, 24-bit or 32-bit float WAV |
 | Audio Glitch Counter | Live count of audio dropouts (xruns) during playback, with Reset. 0 means no glitches; if it keeps rising, try Stability Mode. Needs Android 8.1+ |
 | Change Palette | Open the scrollable colour-theme picker |
 
@@ -863,20 +862,30 @@ Use **Song → Load Song** (menu or save/load panel) to open a scrollable bottom
 
 Use **Choose Project Folder** to grant the app access to a folder via the Android Storage Access Framework. This permission persists across sessions.
 
-### Export WAV
+### Export
 
-**Export WAV** renders the full song offline to a stereo 16-bit WAV file saved inside the project folder, including master processing and the current mute/solo settings. A tiny amount of dither noise is added when converting to 16-bit, which keeps quiet fades and reverb tails smooth instead of grainy. Digital silence stays completely silent.
+Stop playback and choose **Song menu → Export…**. The Export window lets you pick:
 
-### Export Stems
+- **Type**: **Mix** (the whole song as one stereo file) or **Stems** (one file per track routed to Master).
+- **WAV format**: **16-bit** (smallest, CD quality, with dither), **24-bit** (default, best for mastering or sharing with other producers) or **32-bit float** (largest, never clips, for DAW work).
+- **File name** (Mix only): starts as the song name. The file is saved in the project folder, and a file with the same name is replaced.
 
-Stop playback and choose **Song menu → Export Stems**. Confirm the rules before exporting:
+The window also shows the song length and warns when Mute/Solo is active or Master is muted. While **Song Plan** is ON, export is disabled: it currently renders the pattern list, not the Song Plan, so turn Song Plan OFF first.
 
-- Every used master-routed track gets a stereo **32-bit float WAV**. Tracks with no musical data and no incoming routing or parallel sends are skipped, based on the exported arrangement up to the first empty pattern, not audio loudness. Routed source tracks appear only within their destination bus. Chained/self routing is not supported.
+#### Mix
+
+**Mix** renders the full song offline to a stereo WAV file, including master processing and the current mute/solo settings. At 16-bit, a tiny amount of dither noise keeps quiet fades and reverb tails smooth instead of grainy; digital silence stays completely silent. 24-bit and 32-bit float need no dither.
+
+#### Stems
+
+Stem rules:
+
+- Every used master-routed track gets a stereo WAV in the chosen format. Tracks with no musical data and no incoming routing or parallel sends are skipped, based on the exported arrangement up to the first empty pattern, not audio loudness. Routed source tracks appear only within their destination bus. Chained/self routing is not supported.
 - Track/bus effects, volume, pan, automation, sidechains and parallel send returns stay active. All stems render together.
 - Mute and Solo are ignored; your mixer settings are preserved.
 - **Master effects, volume, mute and safety limiter are excluded.** Recombined stems represent the unmastered mix, not necessarily the processed master.
 - Files share a start time and duration, with a six-second tail faded over its last 250 ms. Longer tails are cut off.
-- Float WAV retains headroom above 0 dBFS. Reduce levels if needed before playing in another application.
+- 32-bit float WAV retains headroom above 0 dBFS; 16-bit and 24-bit clip at 0 dBFS. Reduce levels if needed before playing in another application.
 
 A new `stems_<timestamp>` folder inside your project contains files such as `Track_01_Bass.wav`. Existing exports are not overwritten. Wait for rendering and saving to finish.
 

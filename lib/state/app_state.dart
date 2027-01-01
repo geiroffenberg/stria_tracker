@@ -4817,7 +4817,44 @@ class AppState extends ChangeNotifier {
   ///
   /// Streams to a staging file and copies it without transferring audio through
   /// the platform channel. Returns null for an empty song; throws on failure.
-  Future<String?> exportSongToWav() async {
+  /// Approximate exported song length: the arrangement up to the first empty
+  /// pattern at each pattern's base tempo (excludes the ringing-out tail).
+  Duration get exportSongLength {
+    var micros = 0;
+    for (final pattern in song.patterns) {
+      if (pattern.isEmpty) break;
+      final patternBpm = pattern.bpm ?? 120.0;
+      for (var row = 0; row < pattern.rowCount; row++) {
+        micros += _lineDurationForPatternRow(
+          pattern,
+          row,
+          patternBpm,
+        ).inMicroseconds;
+      }
+    }
+    return Duration(microseconds: micros);
+  }
+
+  /// True when mute/solo (track or master) will change what gets exported.
+  bool get exportAffectedByMuteOrSolo =>
+      song.masterMute ||
+      (song.patterns.isNotEmpty &&
+          currentPattern.tracks.any((t) => t.mixerMute || t.mixerSolo));
+
+  /// Safe WAV file name for an export: ASCII letters, digits, '_' and '-'.
+  static String exportWavFileName(String name) {
+    final safe = name
+        .trim()
+        .replaceFirst(RegExp(r'\.wav$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'[^\w\s\-]'), '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), '_');
+    return '${safe.isEmpty ? 'export' : safe}.wav';
+  }
+
+  /// [bitDepth]: 16 (dithered), 24 or 32 (float). [fileName] defaults to the
+  /// song name.
+  Future<String?> exportSongToWav({int bitDepth = 16, String? fileName}) async {
     if (song.songPlanEnabled) {
       throw StateError('Turn Song Plan OFF before exporting. Plan export is not available yet.');
     }
@@ -4844,34 +4881,31 @@ class AppState extends ChangeNotifier {
       _resetInstrumentCarry();
       _captureStartStates();
       await _loadNativeSongPlaybackQueue(startSlot: 0, startRow: 0);
-      final safeName = song.name
-          .replaceAll(RegExp(r'[^\w\s\-]'), '')
-          .trim()
-          .replaceAll(RegExp(r'\s+'), '_');
-      final fileName = '${safeName.isEmpty ? 'export' : safeName}.wav';
+      final outName = exportWavFileName(fileName ?? song.name);
       await AudioEngine.instance.renderWavOffline(
         directory: staging.path,
-        fileName: fileName,
+        fileName: outName,
+        bitDepth: bitDepth,
       );
-      final source = File('${staging.path}/$fileName');
+      final source = File('${staging.path}/$outName');
       if (_usesProjectTreeStorage) {
         final slug = _slugify(song.name);
         final uri = await _projectStorageChannel
             .invokeMethod<String>('copyProjectBinaryFile', {
               'treeUri': _projectRootTreeUri,
               'folderName': slug.isEmpty ? 'untitled' : slug,
-              'fileName': fileName,
+              'fileName': outName,
               'sourcePath': source.path,
             });
         if (uri == null) throw StateError('Storage did not return a WAV file');
         return uri;
       }
       final dir = await _projectDirForName(song.name);
-      final filePath = '${dir.path}/$fileName';
+      final filePath = '${dir.path}/$outName';
       // Rename a completed copy so failed copies do not replace an older WAV.
       final pending = await dir.createTemp('.wav-');
       try {
-        final copied = await source.copy('${pending.path}/$fileName');
+        final copied = await source.copy('${pending.path}/$outName');
         await copied.rename(filePath);
       } finally {
         await pending.delete(recursive: true);
@@ -4897,6 +4931,7 @@ class AppState extends ChangeNotifier {
   /// Export master-routed track buses together, before all master processing.
   Future<({String path, int count})> exportSongStems({
     void Function(String message)? onProgress,
+    int bitDepth = 32,
   }) async {
     if (song.songPlanEnabled) {
       throw StateError('Turn Song Plan OFF before exporting. Plan export is not available yet.');
@@ -4986,6 +5021,7 @@ class AppState extends ChangeNotifier {
       await AudioEngine.instance.renderStemsOffline(
         directory: staging.path,
         fileNames: fileNames,
+        bitDepth: bitDepth,
       );
       final exportName = 'stems_${DateTime.now().microsecondsSinceEpoch}';
       final names = fileNames.where((name) => name.isNotEmpty).toList();

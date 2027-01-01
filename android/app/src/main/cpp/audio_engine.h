@@ -788,9 +788,12 @@ public:
     /// from a worker thread. Appends a ringing-out tail of up to
     /// [maxTailSeconds] (stops early once silent). With output paths, streams
     /// WAV files instead of returning samples, and throws on failure.
+    /// [bitDepth] 16 (dithered), 24 or 32 (float); 0 keeps the defaults of
+    /// 16-bit master and 32-bit float stems.
     std::vector<float> renderOffline(int& outSampleRate, int maxTailSeconds,
                                     const std::vector<std::string>& stemPaths = {},
-                                    const std::string& masterPath = {});
+                                    const std::string& masterPath = {},
+                                    int bitDepth = 0);
 
     /// Set per-track send routing. [routing] has one entry per track:
     /// 0 = route to master, 1-16 = route audio into that channel's bus (1-based).

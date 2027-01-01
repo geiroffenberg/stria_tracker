@@ -13,9 +13,10 @@
 // Streams stereo WAV in bounded blocks; float stems retain unclipped headroom.
 // Pcm16 with dither=true adds TPDF dither (±1 LSB, fixed seed so exports are
 // reproducible); exact 0.0 samples stay 0 so digital silence stays clean.
+// Pcm24 rounds to nearest; its error sits far below audibility, so no dither.
 class WavWriter {
 public:
-    enum class Format { Float32, Pcm16 };
+    enum class Format { Float32, Pcm16, Pcm24 };
 
     WavWriter(const std::string& path, int sampleRate, Format format = Format::Float32,
               bool dither = false)
@@ -27,7 +28,7 @@ public:
 
     void append(const float* left, const float* right, int frames, float firstGain = 1.0f,
                 float gainStep = 0.0f, int stride = 1) {
-        const int frameBytes = mFormat == Format::Float32 ? 8 : 4;
+        const int frameBytes = static_cast<int>(frameBytesFor(mFormat));
         const int headerBytes = mFormat == Format::Float32 ? 48 : 36;
         if (mFrames + frames > (std::numeric_limits<uint32_t>::max() - headerBytes) / frameBytes) {
             throw std::runtime_error("Export exceeds the WAV file size limit");
@@ -45,6 +46,9 @@ public:
                 if (mFormat == Format::Float32) {
                     static_assert(sizeof(bits) == sizeof(value));
                     std::memcpy(&bits, &value, sizeof(bits));
+                } else if (mFormat == Format::Pcm24) {
+                    const double scaled = std::clamp(static_cast<double>(value), -1.0, 1.0) * 8388607.0;
+                    bits = static_cast<uint32_t>(static_cast<int32_t>(std::floor(scaled + 0.5)));
                 } else if (mDither && value != 0.0f) {
                     const double scaled = std::clamp(static_cast<double>(value), -1.0, 1.0) * 32767.0;
                     const double noise = ditherUniform() - ditherUniform();
@@ -89,14 +93,20 @@ private:
         mFile.write(bytes, sizeof(bytes));
     }
 
+    static uint32_t frameBytesFor(Format format) {
+        return format == Format::Float32 ? 8u : format == Format::Pcm24 ? 6u : 4u;
+    }
+
     void writeHeader(uint32_t frames) {
         const bool floats = mFormat == Format::Float32;
-        const uint32_t frameBytes = floats ? 8u : 4u;
+        const uint32_t frameBytes = frameBytesFor(mFormat);
         mFile.write("RIFF", 4); u32((floats ? 48u : 36u) + frames * frameBytes);
         mFile.write("WAVEfmt ", 8); u32(16);
         mFile.write(floats ? "\x03\x00\x02\x00" : "\x01\x00\x02\x00", 4);
         u32(mSampleRate); u32(mSampleRate * frameBytes);
-        mFile.write(floats ? "\x08\x00\x20\x00" : "\x04\x00\x10\x00", 4);
+        const char blockAndBits[] = {static_cast<char>(frameBytes), 0,
+                                     static_cast<char>(frameBytes * 4), 0};
+        mFile.write(blockAndBits, 4);
         if (floats) {
             mFile.write("fact", 4); u32(4); u32(frames);
         }

@@ -305,10 +305,12 @@ class AudioEngine {
     return (samples: samples, sampleRate: sampleRate);
   }
 
-  /// Stream the processed master to a stereo 16-bit WAV in [directory].
+  /// Stream the processed master to a stereo WAV in [directory].
+  /// [bitDepth]: 16 (dithered), 24 or 32 (float).
   Future<void> renderWavOffline({
     required String directory,
     required String fileName,
+    int bitDepth = 16,
   }) async {
     if (!_initialised) {
       throw StateError('Audio engine is not initialized');
@@ -316,13 +318,16 @@ class AudioEngine {
     await _channel.invokeMethod<void>('renderWavOffline', {
       'directory': directory,
       'fileName': fileName,
+      'bitDepth': bitDepth,
     });
   }
 
-  /// Stream master-routed buses to stereo float WAV files in [directory].
+  /// Stream master-routed buses to stereo WAV files in [directory].
+  /// [bitDepth]: 16 (dithered), 24 or 32 (float).
   Future<void> renderStemsOffline({
     required String directory,
     required List<String> fileNames,
+    int bitDepth = 32,
   }) async {
     if (!_initialised) {
       throw StateError('Audio engine is not initialized');
@@ -330,6 +335,7 @@ class AudioEngine {
     await _channel.invokeMethod<void>('renderStemsOffline', {
       'directory': directory,
       'fileNames': fileNames,
+      'bitDepth': bitDepth,
     });
   }
 

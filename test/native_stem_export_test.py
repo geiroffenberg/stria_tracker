@@ -151,6 +151,25 @@ void checkPcm(const std::string& path, const std::vector<float>& reference,
         check(actual==expected, "PCM samples match existing WAV encoder exactly");
     }
 }
+void checkPcm24(const std::string& path, const std::vector<float>& reference) {
+    std::ifstream file(path, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(file)), {});
+    check(bytes.size()==44+reference.size()*3, "24-bit duration matches buffered export");
+    check(bytes[20]==1 && bytes[22]==2 && bytes[34]==24, "stereo 24-bit PCM");
+    uint32_t riffSize, dataSize, byteRate;
+    std::memcpy(&riffSize, bytes.data()+4, 4);
+    std::memcpy(&byteRate, bytes.data()+28, 4);
+    std::memcpy(&dataSize, bytes.data()+40, 4);
+    check(riffSize+8==bytes.size() && dataSize==reference.size()*3, "24-bit sizes");
+    check(byteRate==48000*6 && bytes[32]==6, "24-bit byte rate and frame alignment");
+    for (size_t i=0;i<reference.size();++i) {
+        const auto* p=reinterpret_cast<const uint8_t*>(bytes.data()+44+i*3);
+        int32_t actual=p[0] | (p[1]<<8) | (p[2]<<16);
+        if (actual & 0x800000) actual-=0x1000000;
+        const double scaled=std::clamp(static_cast<double>(reference[i]), -1.0, 1.0)*8388607.0;
+        check(actual==static_cast<int32_t>(std::floor(scaled+.5)), "24-bit samples round to nearest");
+    }
+}
 std::unique_ptr<AudioEngine> make(bool alteredMaster, bool flags, bool sidechain=true) {
     auto engine = std::make_unique<AudioEngine>();
     check(engine->open(), "test stream opened");
@@ -468,6 +487,34 @@ int main(int argc, char** argv) {
                   "master WAV streams instead of returning whole-song audio");
             checkPcm(path,expected,true);
         }
+    }
+    {
+        auto buffered=make(true,false), as24=make(true,false), as32=make(true,false);
+        int rate;
+        const auto expected=buffered->renderOffline(rate,6);
+        check(energy(expected)>0, "bit-depth reference is audible");
+        as24->renderOffline(rate,6,{},dir+"/master24.wav",24);
+        checkPcm24(dir+"/master24.wav",expected);
+        as32->renderOffline(rate,6,{},dir+"/master32.wav",32);
+        check(read(dir+"/master32.wav")==expected, "32-bit float master matches the mix exactly");
+        std::vector<std::string> stemPaths(16);
+        stemPaths[3]=dir+"/lead16.wav";
+        auto stems16=make(true,true);
+        stems16->renderOffline(rate,6,stemPaths,{},16);
+        std::ifstream stem(stemPaths[3], std::ios::binary);
+        std::vector<char> header(44);
+        stem.read(header.data(),44);
+        check(header[20]==1 && header[32]==4 && header[34]==16, "16-bit stems use PCM");
+        bool failed=false;
+        try { make(false,false)->renderOffline(rate,6,{},dir+"/bad.wav",8); }
+        catch(const std::invalid_argument&) { failed=true; }
+        check(failed && !std::filesystem::exists(dir+"/bad.wav"), "unsupported bit depth rejected");
+    }
+    {
+        const std::vector<float> values={2,-3,.5f,-.25f,0,1e-7f,-1,1};
+        WavWriter w(dir+"/pcm24.wav",48000,WavWriter::Format::Pcm24);
+        w.appendInterleaved(values.data(),4);w.finish();
+        checkPcm24(dir+"/pcm24.wav",values);
     }
     {
         auto buffered=voiceEngine(), streamed=voiceEngine();

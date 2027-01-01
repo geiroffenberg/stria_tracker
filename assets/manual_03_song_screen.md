@@ -134,8 +134,7 @@ The top-right menu provides:
 | Edit name | Edit the song name in the header; confirm with the check mark or cancel with the cross |
 | Song Plan | Edit a saved playback plan and switch planned playback ON/OFF |
 | Choose Project Folder | Set the root folder where projects are saved |
-| Export WAV | Bounce the full song to a stereo WAV file |
-| Export Stems | Export master-routed track buses as separate stereo float WAV files |
+| Export… | Open the Export window: full-song mix or stems, as 16-bit, 24-bit or 32-bit float WAV |
 | Audio Glitch Counter | Live count of audio dropouts (xruns) during playback, with Reset. 0 means no glitches; if it keeps rising, try Stability Mode. Needs Android 8.1+ |
 | Change Palette | Open the scrollable colour-theme picker |
 

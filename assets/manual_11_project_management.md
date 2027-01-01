@@ -32,22 +32,32 @@ Use **Song → Load Song** (menu or save/load panel) to open a scrollable bottom
 
 Use **Choose Project Folder** to grant the app access to a folder via the Android Storage Access Framework. This permission persists across sessions.
 
-## Export WAV
+## Export
 
-**Export WAV** renders the full song offline to a stereo 16-bit WAV file saved inside the project folder, including master processing and the current mute/solo settings. A tiny amount of dither noise is added when converting to 16-bit, which keeps quiet fades and reverb tails smooth instead of grainy. Digital silence stays completely silent.
+Stop playback and choose **Song menu → Export…**. The Export window lets you pick:
+
+- **Type**: **Mix** (the whole song as one stereo file) or **Stems** (one file per track routed to Master).
+- **WAV format**: **16-bit** (smallest, CD quality, with dither), **24-bit** (default, best for mastering or sharing with other producers) or **32-bit float** (largest, never clips, for DAW work).
+- **File name** (Mix only): starts as the song name. The file is saved in the project folder, and a file with the same name is replaced.
+
+The window also shows the song length and warns when Mute/Solo is active or Master is muted. While **Song Plan** is ON, export is disabled: it currently renders the pattern list, not the Song Plan, so turn Song Plan OFF first.
+
+### Mix
+
+**Mix** renders the full song offline to a stereo WAV file, including master processing and the current mute/solo settings. At 16-bit, a tiny amount of dither noise keeps quiet fades and reverb tails smooth instead of grainy; digital silence stays completely silent. 24-bit and 32-bit float need no dither.
 
 Like stem export, WAV export streams audio to a temporary file and copies the completed file to your project folder, avoiding whole-song audio transfers through Flutter. The existing effect tail and final fade are preserved. Storage and export-length errors are reported instead of saving an incomplete render.
 
-## Export Stems
+### Stems
 
-Stop playback, then choose **Song menu → Export Stems** and confirm the export rules.
+Stem rules:
 
-- Each used track routed directly to **Master** gets a separate stereo **32-bit float WAV**. Tracks with no musical data and no incoming routing or parallel sends are skipped. Usage is checked across the exported arrangement (ending at the first empty pattern), not by measuring audio loudness.
+- Each used track routed directly to **Master** gets a separate stereo WAV in the chosen format. Tracks with no musical data and no incoming routing or parallel sends are skipped. Usage is checked across the exported arrangement (ending at the first empty pattern), not by measuring audio loudness.
 - Tracks routed into another track are included in that destination bus, not exported separately. Chained/self routing is not supported.
 - Track/bus inserts, volume, pan, automation, sidechains and parallel send returns remain active. All stems render together in one pass.
 - **Mute and Solo are ignored**, without changing your mixer settings.
 - **Master effects, master volume, master mute and the master safety limiter are excluded.** Recombining the stems therefore recreates the unmastered mix, not necessarily your processed master export.
 - Files start together and have the same duration, including a common six-second tail with a fade over the last 250 ms. Longer effect tails are cut off.
-- Float WAV preserves levels above 0 dBFS without clipping. Lower levels before playback if your destination cannot handle that headroom.
+- 32-bit float WAV preserves levels above 0 dBFS without clipping; 16-bit and 24-bit clip at 0 dBFS. Lower levels before playback if your destination cannot handle that headroom.
 
 Each export creates a new `stems_<timestamp>` folder inside the project folder, with files such as `Track_01_Bass.wav`. Existing exports are not overwritten. Keep the export dialog open until rendering and saving finish.

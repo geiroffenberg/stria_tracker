@@ -15,6 +15,7 @@ import 'package:stria/state/app_state.dart';
 
 class _StemUiState extends AppState {
   final completion = Completer<({String path, int count})>();
+  int? bitDepth;
 
   @override
   bool get hasProjectRootFolder => true;
@@ -22,7 +23,9 @@ class _StemUiState extends AppState {
   @override
   Future<({String path, int count})> exportSongStems({
     void Function(String message)? onProgress,
+    int bitDepth = 32,
   }) {
+    this.bitDepth = bitDepth;
     onProgress?.call('Rendering 16 stems together…');
     return completion.future;
   }
@@ -30,15 +33,21 @@ class _StemUiState extends AppState {
 
 class _WavUiState extends AppState {
   final completion = Completer<String?>();
+  int? bitDepth;
+  String? fileName;
 
   @override
   bool get hasProjectRootFolder => true;
 
   @override
-  Future<String?> exportSongToWav() => completion.future;
+  Future<String?> exportSongToWav({int bitDepth = 16, String? fileName}) {
+    this.bitDepth = bitDepth;
+    this.fileName = fileName;
+    return completion.future;
+  }
 }
 
-Future<void> _openStemConfirmation(WidgetTester tester, AppState state) async {
+Future<void> _openExportWindow(WidgetTester tester, AppState state) async {
   tester.view.physicalSize = const Size(1400, 1200);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -60,11 +69,9 @@ Future<void> _openStemConfirmation(WidgetTester tester, AppState state) async {
   );
   await tester.tap(find.byTooltip('Song actions'));
   await tester.pumpAndSettle();
-  expect(
-    tester.getTopLeft(find.text('Export Stems')).dy,
-    greaterThan(tester.getTopLeft(find.text('Export WAV')).dy),
-  );
-  await tester.tap(find.text('Export Stems'));
+  expect(find.text('Export WAV'), findsNothing);
+  expect(find.text('Export Stems'), findsNothing);
+  await tester.tap(find.text('Export…'));
   await tester.pumpAndSettle();
 }
 
@@ -150,14 +157,18 @@ void main() {
       final render = calls.singleWhere((c) => c.method == 'renderWavOffline');
       expect(
         (render.arguments as Map).keys,
-        unorderedEquals(['directory', 'fileName']),
+        unorderedEquals(['directory', 'fileName', 'bitDepth']),
       );
+      expect((render.arguments as Map)['bitDepth'], 16);
       expect(calls.where((c) => c.method == 'renderOffline'), isEmpty);
       expect(calls.where((c) => c.method == 'renderStemsOffline'), isEmpty);
       expect(jsonEncode(state.song.toJson()), before);
       expect(cache.listSync(), isEmpty);
       expect(state.isExportingAudio, isFalse);
-      expect(calls.where((c) => c.method == 'clearQueuedPlaybackRows'), isNotEmpty);
+      expect(
+        calls.where((c) => c.method == 'clearQueuedPlaybackRows'),
+        isNotEmpty,
+      );
       final queued = calls.singleWhere(
         (c) => c.method == 'enqueueAllPlaybackRows',
       );
@@ -167,6 +178,31 @@ void main() {
       expect(await File(saved).readAsBytes(), [1, 2, 3]);
     },
   );
+
+  test('WAV export uses the chosen file name and bit depth', () async {
+    final saved = await state.exportSongToWav(
+      bitDepth: 24,
+      fileName: ' My Mix.WAV ',
+    );
+    expect(saved, endsWith('/My_Mix.wav'));
+    final render = calls.singleWhere((c) => c.method == 'renderWavOffline');
+    expect((render.arguments as Map)['bitDepth'], 24);
+    expect((render.arguments as Map)['fileName'], 'My_Mix.wav');
+  });
+
+  test('export file names are sanitized', () {
+    expect(AppState.exportWavFileName('Song 1'), 'Song_1.wav');
+    expect(AppState.exportWavFileName('a/b?c'), 'abc.wav');
+    expect(AppState.exportWavFileName('take.wav'), 'take.wav');
+    expect(AppState.exportWavFileName('  '), 'export.wav');
+    expect(AppState.exportWavFileName('../..'), 'export.wav');
+  });
+
+  test('stem export passes the chosen bit depth', () async {
+    await state.exportSongStems(bitDepth: 16);
+    final render = calls.singleWhere((c) => c.method == 'renderStemsOffline');
+    expect((render.arguments as Map)['bitDepth'], 16);
+  });
 
   test(
     'WAV render and storage failures release export state and staging',
@@ -437,21 +473,31 @@ void main() {
     expect(state.isExportingStems, isFalse);
   });
 
-  testWidgets('menu explains stem exclusions and cancel does not export', (
+  testWidgets('export window explains stems and cancel does not export', (
     tester,
   ) async {
-    await _openStemConfirmation(tester, state);
-    expect(
-      find.textContaining(
-        'Master effects, master volume and master safety limiter are excluded.',
-      ),
-      findsOneWidget,
-    );
-    expect(find.textContaining('Mute and Solo are ignored.'), findsOneWidget);
-    expect(find.textContaining('32-bit float'), findsOneWidget);
+    await _openExportWindow(tester, state);
+    await tester.tap(find.text('Stems'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Mute/Solo, master effects'), findsOneWidget);
+    expect(find.byKey(const Key('exportFileName')), findsNothing);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(calls.where((c) => c.method == 'renderStemsOffline'), isEmpty);
+    expect(calls.where((c) => c.method == 'renderWavOffline'), isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('export window is disabled while Song Plan is on', (
+    tester,
+  ) async {
+    state.song.songPlanEnabled = true;
+    await _openExportWindow(tester, state);
+    expect(find.byKey(const Key('exportSongPlanNotice')), findsOneWidget);
+    final button = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, 'Export'),
+    );
+    expect(button.onPressed, isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -462,16 +508,17 @@ void main() {
       state.dispose();
       final ui = _WavUiState();
       state = ui;
-      await _openStemConfirmation(tester, state);
-      await tester.tap(find.text('Cancel'));
+      await _openExportWindow(tester, state);
+      await tester.enterText(find.byKey(const Key('exportFileName')), 'Take 2');
+      await tester.tap(find.text('32-bit float'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Song actions'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Export WAV'));
+      await tester.tap(find.widgetWithText(TextButton, 'Export'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Exporting WAV'), findsOneWidget);
       expect(tester.widget<PopScope>(find.byType(PopScope)).canPop, isFalse);
+      expect(ui.bitDepth, 32);
+      expect(ui.fileName, 'Take 2');
       if (fails) {
         ui.completion.completeError(
           PlatformException(code: 'export_failed', message: 'Disk full'),
@@ -496,12 +543,15 @@ void main() {
       state.dispose();
       final ui = _StemUiState();
       state = ui;
-      await _openStemConfirmation(tester, state);
-      await tester.tap(find.text('Export'));
+      await _openExportWindow(tester, state);
+      await tester.tap(find.text('Stems'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Export'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Exporting Stems'), findsOneWidget);
       expect(find.text('Rendering 16 stems together…'), findsOneWidget);
+      expect(ui.bitDepth, 24);
       final scope = tester.widget<PopScope>(find.byType(PopScope));
       expect(scope.canPop, isFalse);
       if (fails) {

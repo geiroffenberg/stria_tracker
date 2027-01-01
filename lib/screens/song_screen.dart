@@ -10,6 +10,7 @@ import 'package:flutter/material.dart'
     as flutter_material
     show ThemeData, Typography;
 import '../main.dart' show switchPalette, paletteNotifier;
+import '../widgets/export_dialog.dart';
 import '../audio/audio_engine.dart';
 import '../models/note_value.dart';
 import '../models/pattern_model.dart';
@@ -28,8 +29,7 @@ enum _SongMenuAction {
   chooseProjectFolder,
   showProjectPath,
   changePalette,
-  exportWav,
-  exportStems,
+  export,
   showManual,
   autosave,
   stabilityMode,
@@ -784,15 +784,8 @@ class _SongScreenState extends State<SongScreen> {
                     ),
                     const PopupMenuDivider(),
                     const PopupMenuItem(
-                      value: _SongMenuAction.exportWav,
-                      child: Text('Export WAV', style: TextStyle(fontSize: 16)),
-                    ),
-                    const PopupMenuItem(
-                      value: _SongMenuAction.exportStems,
-                      child: Text(
-                        'Export Stems',
-                        style: TextStyle(fontSize: 16),
-                      ),
+                      value: _SongMenuAction.export,
+                      child: Text('Export…', style: TextStyle(fontSize: 16)),
                     ),
                     const PopupMenuDivider(),
                     const PopupMenuItem(
@@ -1041,11 +1034,8 @@ class _SongScreenState extends State<SongScreen> {
       case _SongMenuAction.changePalette:
         _showPalettePicker(ctx);
         break;
-      case _SongMenuAction.exportWav:
-        _handleExportWav(ctx, state);
-        break;
-      case _SongMenuAction.exportStems:
-        _handleExportStems(ctx, state);
+      case _SongMenuAction.export:
+        _handleExport(ctx, state);
         break;
       case _SongMenuAction.showManual:
         _showManual(ctx);
@@ -1225,10 +1215,7 @@ class _SongScreenState extends State<SongScreen> {
     );
   }
 
-  Future<void> _handleExportWav(BuildContext ctx, AppState state) async {
-    final ready = await _ensureProjectFolder(ctx, state);
-    if (!ready || !ctx.mounted) return;
-
+  Future<void> _handleExport(BuildContext ctx, AppState state) async {
     if (state.isPlaying || state.isExportingAudio) {
       ScaffoldMessenger.of(ctx).showSnackBar(
         const SnackBar(
@@ -1238,9 +1225,31 @@ class _SongScreenState extends State<SongScreen> {
       );
       return;
     }
+    final request = await showDialog<ExportRequest>(
+      context: ctx,
+      builder: (_) => ExportDialog(
+        songName: state.song.name,
+        songLength: state.exportSongLength,
+        songPlanEnabled: state.song.songPlanEnabled,
+        masterMuted: state.masterMute,
+        muteOrSoloActive: state.exportAffectedByMuteOrSolo,
+      ),
+    );
+    if (request == null || !ctx.mounted) return;
+    if (!await _ensureProjectFolder(ctx, state) || !ctx.mounted) return;
+    if (request.type == ExportType.mix) {
+      await _exportMix(ctx, state, request);
+    } else {
+      await _exportStems(ctx, state, request);
+    }
+  }
 
+  Future<void> _exportMix(
+    BuildContext ctx,
+    AppState state,
+    ExportRequest request,
+  ) async {
     // Show progress dialog while the engine renders the song offline.
-    if (!ctx.mounted) return;
     final navigator = Navigator.of(ctx, rootNavigator: true);
     final dialog = showDialog<void>(
       context: ctx,
@@ -1264,7 +1273,10 @@ class _SongScreenState extends State<SongScreen> {
 
     String message;
     try {
-      final path = await state.exportSongToWav();
+      final path = await state.exportSongToWav(
+        bitDepth: request.bitDepth,
+        fileName: request.fileName,
+      );
       message = path == null ? 'Song is empty.' : 'Saved: $path';
     } on PlatformException catch (e) {
       message = 'WAV export failed: ${e.message ?? e.code}';
@@ -1282,43 +1294,11 @@ class _SongScreenState extends State<SongScreen> {
     );
   }
 
-  Future<void> _handleExportStems(BuildContext ctx, AppState state) async {
-    if (state.isPlaying || state.isExportingAudio) {
-      ScaffoldMessenger.of(ctx).showSnackBar(
-        const SnackBar(content: Text('Stop playback before exporting stems.')),
-      );
-      return;
-    }
-    final confirmed = await showDialog<bool>(
-      context: ctx,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Export Stems'),
-        content: const SingleChildScrollView(
-          child: Text(
-            'Exports tracks routed to Master, including their incoming tracks '
-            'and track effects.\n\n'
-            '• Unused tracks with no incoming audio are skipped.\n'
-            '• Mute and Solo are ignored.\n'
-            '• Master effects, master volume and master safety limiter are excluded.\n'
-            '• Your mixer settings remain unchanged.\n\n'
-            'Aligned stereo 32-bit float WAV files, with a shared 6-second tail. '
-            'Recombined stems may differ from your processed master export.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Export'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !ctx.mounted) return;
-    if (!await _ensureProjectFolder(ctx, state) || !ctx.mounted) return;
+  Future<void> _exportStems(
+    BuildContext ctx,
+    AppState state,
+    ExportRequest request,
+  ) async {
     final progress = ValueNotifier<String>('Preparing stems…');
     final navigator = Navigator.of(ctx, rootNavigator: true);
     final dialog = showDialog<void>(
@@ -1346,6 +1326,7 @@ class _SongScreenState extends State<SongScreen> {
     try {
       final saved = await state.exportSongStems(
         onProgress: (text) => progress.value = text,
+        bitDepth: request.bitDepth,
       );
       message = 'Saved ${saved.count} stems: ${saved.path}';
     } on PlatformException catch (e) {
