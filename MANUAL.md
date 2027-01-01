@@ -209,6 +209,7 @@ The top-right menu provides:
 | Choose Project Folder | Set the root folder where projects are saved |
 | Export WAV | Bounce the full song to a stereo WAV file |
 | Export Stems | Export master-routed track buses as separate stereo float WAV files |
+| Audio Glitch Counter | Live count of audio dropouts (xruns) during playback, with Reset. 0 means no glitches; if it keeps rising, try Stability Mode. Needs Android 8.1+ |
 | Change Palette | Open the scrollable colour-theme picker |
 
 ---

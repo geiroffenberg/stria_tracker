@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../audio/audio_engine.dart';
 import '../models/cell.dart' show insertEffectDisplayName;
 import '../state/app_state.dart';

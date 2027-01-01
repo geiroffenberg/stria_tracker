@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:math' show sqrt;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show rootBundle, PlatformException;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import '../main.dart' show switchPalette, paletteNotifier;
+import '../audio/audio_engine.dart';
 import '../models/note_value.dart';
 import '../models/pattern_model.dart';
 import '../models/song_model.dart';
@@ -26,6 +28,7 @@ enum _SongMenuAction {
   showManual,
   autosave,
   stabilityMode,
+  audioGlitches,
 }
 
 /// Song arrangement screen.
@@ -767,6 +770,13 @@ class _SongScreenState extends State<SongScreen> {
                         ],
                       ),
                     ),
+                    const PopupMenuItem(
+                      value: _SongMenuAction.audioGlitches,
+                      child: Text(
+                        'Audio Glitch Counter',
+                        style: TextStyle(fontSize: 16),
+                      ),
+                    ),
                     const PopupMenuDivider(),
                     const PopupMenuItem(
                       value: _SongMenuAction.exportWav,
@@ -1040,6 +1050,12 @@ class _SongScreenState extends State<SongScreen> {
         break;
       case _SongMenuAction.stabilityMode:
         state.setStabilityMode(!state.stabilityModeEnabled);
+        break;
+      case _SongMenuAction.audioGlitches:
+        showDialog<void>(
+          context: ctx,
+          builder: (_) => const _AudioGlitchDialog(),
+        );
         break;
     }
   }
@@ -2283,6 +2299,101 @@ class _ManualPageState extends State<_ManualPage> {
           );
         },
       ),
+    );
+  }
+}
+
+/// Live view of the engine's audio output glitch (xrun) count.
+class _AudioGlitchDialog extends StatefulWidget {
+  const _AudioGlitchDialog();
+
+  @override
+  State<_AudioGlitchDialog> createState() => _AudioGlitchDialogState();
+}
+
+class _AudioGlitchDialogState extends State<_AudioGlitchDialog> {
+  Timer? _timer;
+  int? _count;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+    _timer = Timer.periodic(
+      const Duration(milliseconds: 500),
+      (_) => _refresh(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    int count;
+    try {
+      count = await AudioEngine.instance.getXRunCount();
+    } catch (_) {
+      count = -1;
+    }
+    if (mounted) setState(() => _count = count);
+  }
+
+  Future<void> _reset() async {
+    try {
+      await AudioEngine.instance.resetXRunCount();
+    } catch (_) {}
+    await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = _count;
+    final supported = count == null || count >= 0;
+    final String message;
+    if (count == null) {
+      message = '';
+    } else if (count < 0) {
+      message =
+          'Glitch counting is not available on this device '
+          '(needs Android 8.1 or newer).';
+    } else if (count == 0) {
+      message = 'No audio glitches so far.';
+    } else {
+      message =
+          'Each glitch is a short dropout or click where the phone '
+          'could not prepare audio in time. If this number keeps rising, '
+          'try Stability Mode or simplify the song.';
+    }
+    return AlertDialog(
+      title: const Text('Audio Glitch Counter'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            count == null ? '…' : (count < 0 ? '—' : '$count'),
+            style: TextStyle(
+              color: kColAccent,
+              fontSize: 40,
+              fontWeight: FontWeight.w700,
+              fontFamily: kFontMono,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(message),
+        ],
+      ),
+      actions: [
+        if (supported)
+          TextButton(onPressed: _reset, child: const Text('Reset')),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 }

@@ -350,6 +350,13 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
                 if (enginePtr != 0L) nativeSetStabilityMode(enginePtr, enabled)
                 result.success(null)
             }
+            "getXRunCount" -> {
+                result.success(if (enginePtr != 0L) nativeGetXRunCount(enginePtr) else -1)
+            }
+            "resetXRunCount" -> {
+                if (enginePtr != 0L) nativeResetXRunCount(enginePtr)
+                result.success(null)
+            }
             "setMasterVolumeLinear" -> {
                 val gain = call.argument<Double>("gain") ?: 1.0
                 if (enginePtr != 0L) nativeSetMasterVolumeLinear(enginePtr, gain.toFloat())
@@ -838,6 +845,8 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
     private external fun nativeSetMasterInsertBypass(ptr: Long, slotIdx: Int, bypass: Boolean)
     private external fun nativeSetMasterLimiterEnabled(ptr: Long, enabled: Boolean)
     private external fun nativeSetStabilityMode(ptr: Long, enabled: Boolean)
+    private external fun nativeGetXRunCount(ptr: Long): Int
+    private external fun nativeResetXRunCount(ptr: Long)
     private external fun nativeSetMasterVolumeLinear(ptr: Long, gain: Float)
     private external fun nativeSetMasterReverbParams(ptr: Long, slotIdx: Int, roomSize: Float, damp: Float, width: Float, freeze: Boolean)
     private external fun nativeSetTrackInsertEffect(ptr: Long, trackIdx: Int, slotIdx: Int, effectType: Int, dryWet: Float)

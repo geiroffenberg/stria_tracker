@@ -381,6 +381,20 @@ class AudioEngine {
     await _channel.invokeMethod('setStabilityMode', {'enabled': enabled});
   }
 
+  /// Number of audio output glitches (buffer underruns) since the engine
+  /// started or the last [resetXRunCount]. Returns -1 when the device
+  /// cannot report them (Android 8.0 and older).
+  Future<int> getXRunCount() async {
+    if (!_initialised) return -1;
+    final count = await _channel.invokeMethod<int>('getXRunCount');
+    return count ?? -1;
+  }
+
+  Future<void> resetXRunCount() async {
+    if (!_initialised) return;
+    await _channel.invokeMethod('resetXRunCount');
+  }
+
   /// Direct linear-gain master volume (bypasses the lossy 0..99 mixer-command
   /// transport). Accepts values >1.0 so users can intentionally drive the
   /// safety limiter for makeup-style gain.

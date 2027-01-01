@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../main.dart' show paletteNotifier;
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';

@@ -579,6 +579,15 @@ public:
     bool isPlayheadRunning() const { return mPlayheadRunning.load(); }
     bool consumeSongPlanUnderrun() { return mSongPlanUnderrun.exchange(false); }
 
+    /// Audio glitches (output underruns reported by Oboe) since launch or the
+    /// last reset, summed across stream rebuilds. -1 when this Android
+    /// version cannot report them (OpenSL ES, Android 7.x).
+    int32_t getXRunCount() const {
+        return mXRunSupported.load(std::memory_order_relaxed)
+            ? mXRunTotal.load(std::memory_order_relaxed) : -1;
+    }
+    void resetXRunCount() { mXRunTotal.store(0, std::memory_order_relaxed); }
+
     /// Queue sample-accurate retrigger events for the current row.
     /// [data] is packed in groups of 4: [sampleOffset, trackIdx, note, volume].
     /// Events fire when the internal sample counter reaches sampleOffset.
@@ -850,6 +859,12 @@ private:
     // User-toggleable Stability Mode (extra output-buffer margin). See
     // applyBufferSizeMargin()/setStabilityMode().
     std::atomic<bool>   mStabilityModeEnabled{false};
+    // Glitch counter (see getXRunCount). The last two fields are touched
+    // only by the audio callback.
+    std::atomic<int32_t> mXRunTotal{0};
+    std::atomic<bool>    mXRunSupported{false};
+    const oboe::AudioStream* mXRunStream{nullptr};
+    int32_t              mXRunStreamLast{0};
     static constexpr int kMasterLimiterLookahead = 72; // ~1.5 ms @ 48 kHz
     std::array<float, kMasterLimiterLookahead> mLimRingL{};
     std::array<float, kMasterLimiterLookahead> mLimRingR{};

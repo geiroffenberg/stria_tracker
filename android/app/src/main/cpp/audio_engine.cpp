@@ -727,6 +727,8 @@ bool AudioEngine::open() {
     for (int t = 0; t < kMaxVoices; ++t) {
         mTrackBusL[t].assign(kMaxAudioBurst, 0.0f);
         mTrackBusR[t].assign(kMaxAudioBurst, 0.0f);
+        mSidechainSnapshotL[t].assign(kMaxAudioBurst, 0.0f);
+        mSidechainSnapshotR[t].assign(kMaxAudioBurst, 0.0f);
     }
     mMasterBusL.assign(kMaxAudioBurst, 0.0f);
     mMasterBusR.assign(kMaxAudioBurst, 0.0f);
@@ -3039,8 +3041,31 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         oboe::AudioStream* stream,
         void*              audioData,
         int32_t            numFrames) {
-    renderAudio(static_cast<float*>(audioData), numFrames,
-                stream->getSampleRate(), /*offlineCaller=*/false);
+    // Count output underruns for the in-app glitch counter. Oboe's count is
+    // per stream, so start from zero whenever the stream was rebuilt.
+    const auto xruns = stream->getXRunCount();
+    if (xruns) {
+        const int32_t now = xruns.value();
+        if (stream != mXRunStream || now < mXRunStreamLast) {
+            mXRunStream = stream;
+            mXRunStreamLast = 0;
+        }
+        if (now > mXRunStreamLast) {
+            mXRunTotal.fetch_add(now - mXRunStreamLast, std::memory_order_relaxed);
+            mXRunStreamLast = now;
+        }
+        mXRunSupported.store(true, std::memory_order_relaxed);
+    }
+
+    // Render in pieces no larger than the buffers pre-allocated in
+    // open(), so the audio thread never has to allocate memory.
+    auto* out = static_cast<float*>(audioData);
+    const double sampleRate = stream->getSampleRate();
+    for (int32_t done = 0; done < numFrames;) {
+        const int32_t frames = std::min<int32_t>(numFrames - done, kMaxAudioBurst);
+        renderAudio(out + done * 2, frames, sampleRate, /*offlineCaller=*/false);
+        done += frames;
+    }
     return oboe::DataCallbackResult::Continue;
 }
 

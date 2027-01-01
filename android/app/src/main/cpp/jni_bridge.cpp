@@ -316,6 +316,18 @@ Java_com_metamind_stria_AudioEnginePlugin_nativeSetStabilityMode(
     reinterpret_cast<AudioEngine*>(ptr)->setStabilityMode(enabled);
 }
 
+JNIEXPORT jint JNICALL
+Java_com_metamind_stria_AudioEnginePlugin_nativeGetXRunCount(
+        JNIEnv*, jobject, jlong ptr) {
+    return reinterpret_cast<AudioEngine*>(ptr)->getXRunCount();
+}
+
+JNIEXPORT void JNICALL
+Java_com_metamind_stria_AudioEnginePlugin_nativeResetXRunCount(
+        JNIEnv*, jobject, jlong ptr) {
+    reinterpret_cast<AudioEngine*>(ptr)->resetXRunCount();
+}
+
 JNIEXPORT void JNICALL
 Java_com_metamind_stria_AudioEnginePlugin_nativeSetMasterVolumeLinear(
         JNIEnv*, jobject, jlong ptr, jfloat linearGain) {
