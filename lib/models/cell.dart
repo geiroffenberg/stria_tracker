@@ -340,7 +340,7 @@ String fxInsertFunctionNameForEffect(String? effectName, int function) {
     case 'DISTORTION':
       switch (function) {
         case 2:
-          return 'Type';
+          return 'Type (clip/fold)';
         case 3:
           return 'Drive';
         case 4:
@@ -405,6 +405,10 @@ String fxInsertFunctionNameForEffect(String? effectName, int function) {
           return 'Ratio';
         case 5:
           return 'Makeup gain';
+        case 8:
+          return 'Attack';
+        case 9:
+          return 'Release';
       }
       break;
     case 'SIDECHAIN':
@@ -433,6 +437,19 @@ String fxInsertFunctionHintForEffect(String? effectName, int function) {
   }
   if (fx == 'EQ-5' && {3, 4, 5, 8, 9}.contains(function)) {
     return '$name - 00=-10 dB, 49/50=near zero, 99=+10 dB';
+  }
+  if (fx == 'EQ' && {3, 4, 5}.contains(function)) {
+    return '$name - 00=-12 dB, 49/50=near zero, 99=+12 dB';
+  }
+  if (function == 2) {
+    switch (fx) {
+      case 'FILTER':
+        return '$name - 00=LP, 01=HP, 02=BP';
+      case 'DISTORTION':
+        return '$name - 00=clip, 01-99=fold';
+      case 'COMPRESSOR':
+        return '$name - 00=hard, 01-99=soft';
+    }
   }
   switch (function) {
     case 0:
@@ -567,6 +584,10 @@ String fxInsertFunctionShortLabelForEffect(String? effectName, int function) {
           return 'RATIO';
         case 5:
           return 'MAKEUP';
+        case 8:
+          return 'ATTACK';
+        case 9:
+          return 'RELEASE';
       }
       break;
     case 'SIDECHAIN':
@@ -597,15 +618,20 @@ bool fxInsertFunctionIsUsedForEffect(String? effectName, int function) {
   final fx = (effectName ?? '').toUpperCase();
   switch (fx) {
     case 'REVERB':
-    case 'DELAY':
     case 'CHORUS':
-    case 'COMPRESSOR':
       return function >= 2 && function <= 5;
+    case 'DELAY':
+      // F[S]2 (sync flag) has no audible effect in the engine, so hide it.
+      return function >= 3 && function <= 5;
     case 'FILTER':
     case 'DISTORTION':
+      return function >= 2 && function <= 4;
     case 'BITCRUSHER':
-    case 'EQ':
       return function >= 3 && function <= 4;
+    case 'EQ':
+      return function >= 3 && function <= 5;
+    case 'COMPRESSOR':
+      return (function >= 2 && function <= 5) || function == 8 || function == 9;
     case 'LIMITER':
       return function == 3;
     case 'FLANGER':

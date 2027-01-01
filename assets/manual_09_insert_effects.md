@@ -35,9 +35,7 @@ A stereo feedback delay with tempo-sync capability and a hi-pass filter on the f
 In SYNC mode the delay stays locked to the grid: when the tempo changes
 (BPM or LPB edits, or song playback moving to a pattern with a different
 tempo), the delay time follows automatically. Only the time is updated, so
-feedback and other settings changed by pattern commands are kept. The `F[S]2`
-pattern command does not change the delay time; use `F[S]3` to set the time
-from a pattern.
+feedback and other settings changed by pattern commands are kept. To set the time from a pattern, use `F[S]3`.
 
 ---
 

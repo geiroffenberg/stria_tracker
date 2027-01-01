@@ -281,16 +281,17 @@ Effect-specific functions:
 | Effect | `F[S]2` | `F[S]3` | `F[S]4` | `F[S]5` | `F[S]8` | `F[S]9` |
 |---|---|---|---|---|---|---|
 | Reverb | Freeze (00=off, 01–99=on) | Room size | Damp | Width | — | — |
-| Delay | Sync flag (no audible change — see Delay in Insert Effects) | Time (1–2000 ms) | Feedback | Hi-pass cutoff | — | — |
-| Filter | — | Cutoff | Resonance | — | — | — |
-| Distortion | — | Drive | Tone | — | — | — |
+| Delay | — | Time (1–2000 ms) | Feedback | Hi-pass cutoff | — | — |
+| Filter | Mode (00=LP, 01=HP, 02=BP) | Cutoff | Resonance | — | — | — |
+| Distortion | Type (00=clip, 01–99=fold) | Drive | Tone | — | — | — |
 | Bitcrusher | — | Bit depth | Sample rate | — | — | — |
 | Clipper | — | Input gain | — | — | — | — |
 | Chorus | Stereo (00=mono, 01–99=stereo) | Rate | Depth | Delay | — | — |
 | Flanger | Stereo (00=mono, 01–99=stereo) | Rate | Depth | Delay | Feedback (00=-95%, 49/50≈0, 99=+95%) | — |
-| EQ | — | Low gain | Mid gain | — | — | — |
+| EQ | — | Low gain | Mid gain | High gain | — | — |
 | EQ-5 | — | Bass | Presence | Air | Warmth | Clarity |
-| Compressor | Knee (00=hard, 01–99=soft) | Threshold | Ratio | Makeup gain | — | — |
+| Compressor | Knee (00=hard, 01–99=soft) | Threshold | Ratio | Makeup gain | Attack | Release |
 | Sidechain | Source track | Threshold | Duck amount | — | Attack | Release |
 
-EQ-5 gains map 00=-10 dB, 49/50≈0 dB, 99=+10 dB.
+EQ gains map 00=-12 dB, 49/50≈0 dB, 99=+12 dB. EQ-5 gains map 00=-10 dB,
+49/50≈0 dB, 99=+10 dB.

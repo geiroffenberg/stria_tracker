@@ -50,6 +50,22 @@ void main() {
     },
   );
 
+  test('picker hides dead Delay sync and shows every working control', () {
+    List<int> used(String fx) => [
+      for (var f = 0; f < 10; f++)
+        if (fxInsertFunctionIsUsedForEffect(fx, f)) f,
+    ];
+    expect(used('DELAY'), [0, 1, 3, 4, 5, 6, 7]);
+    expect(used('FILTER'), [0, 1, 2, 3, 4, 6, 7]);
+    expect(used('DISTORTION'), [0, 1, 2, 3, 4, 6, 7]);
+    expect(used('EQ'), [0, 1, 3, 4, 5, 6, 7]);
+    expect(used('COMPRESSOR'), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(fxInsertFunctionShortLabelForEffect('COMPRESSOR', 8), 'ATTACK');
+    expect(fxInsertFunctionShortLabelForEffect('COMPRESSOR', 9), 'RELEASE');
+    expect(fxInsertFunctionHintForEffect('FILTER', 2), contains('02=BP'));
+    expect(fxInsertFunctionHintForEffect('EQ', 5), contains('+12 dB'));
+  });
+
   test('EQ-5 exposes all five gain controls', () {
     const names = {
       3: 'Bass',
