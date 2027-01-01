@@ -4,6 +4,11 @@ import 'dart:math' show sqrt;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show rootBundle, PlatformException;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+// flutter_markdown_plus is built on Flutter's own Material library, not
+// material_ui, so its style sheet needs Flutter's ThemeData.
+import 'package:flutter/material.dart'
+    as flutter_material
+    show ThemeData, Typography;
 import '../main.dart' show switchPalette, paletteNotifier;
 import '../audio/audio_engine.dart';
 import '../models/note_value.dart';
@@ -2164,6 +2169,14 @@ enum _ManualSection {
   const _ManualSection(this.title, this.assetFile);
 }
 
+// Dark Flutter theme for the manual's Markdown (the manual background is
+// always dark). localize() adds the font sizes Theme.of() would normally add.
+final flutter_material.ThemeData _manualMarkdownTheme =
+    flutter_material.ThemeData.localize(
+      flutter_material.ThemeData(brightness: Brightness.dark),
+      flutter_material.Typography.englishLike2021,
+    );
+
 class _ManualPage extends StatefulWidget {
   const _ManualPage();
 
@@ -2250,7 +2263,7 @@ class _ManualPageState extends State<_ManualPage> {
           final content = snapshot.data ?? '';
           return Markdown(
             data: content,
-            styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context))
+            styleSheet: MarkdownStyleSheet.fromTheme(_manualMarkdownTheme)
                 .copyWith(
                   p: const TextStyle(color: Colors.white70, fontSize: 14),
                   h1: const TextStyle(
@@ -2294,7 +2307,9 @@ class _ManualPageState extends State<_ManualPage> {
                   ),
                   tableBorder: TableBorder.all(color: Colors.white24),
                 ),
-            selectable: true,
+            // Selectable text needs Flutter's MaterialLocalizations, which the
+            // material_ui MaterialApp does not provide.
+            selectable: false,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           );
         },
