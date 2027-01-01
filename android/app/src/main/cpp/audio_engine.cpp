@@ -5110,6 +5110,10 @@ std::vector<float> AudioEngine::stopRecording(int& outSampleRate) {
 void AudioEngine::startExportTap() {
     std::lock_guard<std::mutex> lock(mExportMutex);
     mExportBuffer.clear();
+    // Room for 60 s up front so the audio thread doesn't reallocate (and
+    // copy) the buffer mid-capture. Longer captures still grow as before.
+    const double rate = mCachedSampleRate > 0 ? mCachedSampleRate : 48000.0;
+    mExportBuffer.reserve(static_cast<size_t>(rate * 60.0) * 2);
     mExportTapActive.store(true);
     LOGI("startExportTap: export capture started");
 }
