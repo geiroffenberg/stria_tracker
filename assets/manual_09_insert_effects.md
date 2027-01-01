@@ -30,7 +30,12 @@ A stereo feedback delay with tempo-sync capability and a hi-pass filter on the f
 | HP Cutoff | 0–1 | Hi-pass filter on feedback (0 = off) |
 | Dry | 0–1 | Dry signal level |
 | Wet | 0–1 | Delayed signal level |
-| Sync | on/off | Tempo-sync mode *(TBD)* |
+| Sync | FREE / SYNC | SYNC sets the time in pattern rows (1–64) instead of ms, using the current pattern's BPM and LPB (max 2000 ms) |
+
+In SYNC mode the delay time is calculated when you change the delay. If you
+later change BPM or LPB, open the delay and adjust its row count (or switch
+SYNC off and on) to re-sync it. The `F[S]2` pattern command does not change
+the delay time; use `F[S]3` to set the time from a pattern.
 
 ---
 

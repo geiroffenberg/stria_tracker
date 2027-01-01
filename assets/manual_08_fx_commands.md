@@ -96,7 +96,20 @@ Row 5:  C-4 kick       | (no send, back to normal routing)
 | X digit | Curve |
 |---|---|
 | 0 | Flat (same volume each retrig) |
-| 1–9 | *TBD — document curve shapes* |
+| 1 | Gentle fade — each retrig ×0.88 |
+| 2 | Medium fade — each retrig ×0.72 |
+| 3 | Strong fade — each retrig ×0.58 |
+| 4 | Steep fade — each retrig ×0.42 |
+| 5 | Flat (same as 0) |
+| 6 | Gentle swell — each retrig ×1.08 |
+| 7 | Medium swell — each retrig ×1.18 |
+| 8 | Strong swell — each retrig ×1.32 |
+| 9 | Steep swell — each retrig ×1.5 |
+
+The first hit of each line plays at the row's volume, and each further retrig
+in that line is multiplied by the factor again. For example, `RET 44` plays
+four hits at roughly 100%, 42%, 18% and 7%. The curve restarts on every line.
+Swells cannot go above full volume, so start them from a lower row volume.
 
 ### ARC — Arpeggio Mode & Configuration
 
@@ -248,6 +261,36 @@ Where `x` is the channel number: `1`–`9` for tracks 1–9, `A`–`G` for track
 
 Insert FX commands automate parameters of an insert effect slot from the pattern.
 
-Format: slot number + function number encoded as a command code.
+Commands are written `F[S][N]`: `S` is the insert slot (1–6) on the track
+where the command is placed, and `N` is the function (0–9). For example,
+`F13 40` sets the main control of slot 1 to 40. Values 00–99 cover the
+control's full range unless noted. The command picker only lists the
+functions the slot's current effect supports.
 
-*TBD — document specific function numbers per effect type.*
+Functions shared by every effect:
+
+| Command | Control |
+|---|---|
+| `F[S]0` | Reset the slot to its saved mixer settings (value ignored; use 00) |
+| `F[S]1` | Bypass: 00=off, 01–99=on |
+| `F[S]6` | Dry level |
+| `F[S]7` | Wet level |
+
+Effect-specific functions:
+
+| Effect | `F[S]2` | `F[S]3` | `F[S]4` | `F[S]5` | `F[S]8` | `F[S]9` |
+|---|---|---|---|---|---|---|
+| Reverb | Freeze (00=off, 01–99=on) | Room size | Damp | Width | — | — |
+| Delay | Sync flag (no audible change — see Delay in Insert Effects) | Time (1–2000 ms) | Feedback | Hi-pass cutoff | — | — |
+| Filter | — | Cutoff | Resonance | — | — | — |
+| Distortion | — | Drive | Tone | — | — | — |
+| Bitcrusher | — | Bit depth | Sample rate | — | — | — |
+| Clipper | — | Input gain | — | — | — | — |
+| Chorus | Stereo (00=mono, 01–99=stereo) | Rate | Depth | Delay | — | — |
+| Flanger | Stereo (00=mono, 01–99=stereo) | Rate | Depth | Delay | Feedback (00=-95%, 49/50≈0, 99=+95%) | — |
+| EQ | — | Low gain | Mid gain | — | — | — |
+| EQ-5 | — | Bass | Presence | Air | Warmth | Clarity |
+| Compressor | Knee (00=hard, 01–99=soft) | Threshold | Ratio | Makeup gain | — | — |
+| Sidechain | Source track | Threshold | Duck amount | — | Attack | Release |
+
+EQ-5 gains map 00=-10 dB, 49/50≈0 dB, 99=+10 dB.

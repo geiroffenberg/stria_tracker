@@ -42,8 +42,15 @@ struct SizeResult {
     int value() const { return 192; }
     Result error() const { return Result::OK; }
 };
+struct XRunResult {
+    int count;
+    explicit operator bool() const { return count >= 0; }
+    int value() const { return count; }
+};
 class AudioStream {
 public:
+    int xruns = 0; // test knob; negative means "unsupported"
+    XRunResult getXRunCount() const { return {xruns}; }
     int getSampleRate() const { return 48000; }
     int getFramesPerBurst() const { return 192; }
     int getBufferCapacityInFrames() const { return 4096; }
@@ -113,7 +120,8 @@ std::vector<float> read(const std::string& path) {
     std::memcpy(data.data(), bytes.data()+56, dataSize);
     return data;
 }
-void checkPcm(const std::string& path, const std::vector<float>& reference) {
+void checkPcm(const std::string& path, const std::vector<float>& reference,
+              bool dithered=false) {
     std::ifstream file(path, std::ios::binary);
     std::vector<char> bytes((std::istreambuf_iterator<char>(file)), {});
     check(bytes.size()==44+reference.size()*2, "PCM duration matches buffered export exactly");
@@ -134,8 +142,12 @@ void checkPcm(const std::string& path, const std::vector<float>& reference) {
         const auto lo=static_cast<uint8_t>(bytes[44+i*2]);
         const auto hi=static_cast<uint8_t>(bytes[45+i*2]);
         const int16_t actual=static_cast<int16_t>(lo | (hi<<8));
-        const int16_t expected=static_cast<int16_t>(
-            std::clamp(static_cast<double>(reference[i]), -1.0, 1.0)*32767.0);
+        const double scaled=std::clamp(static_cast<double>(reference[i]), -1.0, 1.0)*32767.0;
+        if (dithered && reference[i]!=0.0f) {
+            check(std::abs(actual-scaled)<=1.5, "dithered PCM stays within 1.5 LSB of the mix");
+            continue;
+        }
+        const int16_t expected=static_cast<int16_t>(scaled);
         check(actual==expected, "PCM samples match existing WAV encoder exactly");
     }
 }
@@ -415,11 +427,36 @@ void checkSamplerWavFormats(const std::string& dir) {
           "extensible tag without a SubFormat is rejected");
     std::cout << "All sampler WAV format checks passed\n";
 }
+void checkLiveCallback() {
+    auto engine=voiceEngine();
+    oboe::AudioStream a, b;
+    std::vector<float> out(5000*2, 1.0f);
+    auto call=[&](oboe::AudioStream& s, int frames) {
+        engine->onAudioReady(&s, out.data(), frames);
+    };
+    a.xruns=-1; call(a,192);
+    check(engine->getXRunCount()==-1, "glitch count unsupported until the stream reports one");
+    a.xruns=0; call(a,192);
+    check(engine->getXRunCount()==0, "glitch count starts at zero");
+    a.xruns=3; call(a,192); call(a,192);
+    check(engine->getXRunCount()==3, "glitches counted once");
+    b.xruns=2; call(b,192);
+    check(engine->getXRunCount()==5, "rebuilt stream adds to the total");
+    engine->resetXRunCount(); b.xruns=4; call(b,192);
+    check(engine->getXRunCount()==2, "reset counts only new glitches");
+    // Callbacks bigger than the pre-allocated block are rendered in pieces.
+    call(a,5000);
+    bool clean=true;
+    for (float v : out) clean=clean && std::isfinite(v) && std::abs(v)<=1.0f;
+    check(clean, "oversized callback renders finite audio in every frame");
+    std::cout << "Glitch counter and chunked callback checks passed\n";
+}
 int main(int argc, char** argv) {
     checkVoiceRecovery();
     const std::string dir=argv[1];
     checkSamplerLoopAttack(dir);
     checkSamplerWavFormats(dir);
+    checkLiveCallback();
     for (bool master : {false, true}) {
         for (int tail : {0, 1, 6}) {
             auto buffered=make(master,false);
@@ -429,7 +466,7 @@ int main(int argc, char** argv) {
             const auto path=dir+"/master.wav";
             check(streamed->renderOffline(rate,tail,{},path).empty(),
                   "master WAV streams instead of returning whole-song audio");
-            checkPcm(path,expected);
+            checkPcm(path,expected,true);
         }
     }
     {
@@ -440,7 +477,7 @@ int main(int argc, char** argv) {
         int rate;
         const auto expected=buffered->renderOffline(rate,6);
         streamed->renderOffline(rate,6,{},dir+"/silent.wav");
-        checkPcm(dir+"/silent.wav",expected);
+        checkPcm(dir+"/silent.wav",expected,true);
         check(expected.size()<48000*2, "quiet tail stops early as before");
     }
     {
@@ -460,7 +497,7 @@ int main(int argc, char** argv) {
         const auto expected=buffered->renderOffline(rate,6);
         check(energy(expected)>.01, "sampler reference is audible");
         streamed->renderOffline(rate,6,{},dir+"/sampler-master.wav");
-        checkPcm(dir+"/sampler-master.wav",expected);
+        checkPcm(dir+"/sampler-master.wav",expected,true);
     }
     {
         auto engine=make(false,false);
@@ -581,6 +618,34 @@ int main(int argc, char** argv) {
             full.appendInterleaved(values.data(),3);full.finish();
         } catch(const std::exception&) { failed=true; }
         check(failed, "PCM disk-full error reported");
+    }
+    {
+        // A level below one 16-bit step: truncation erases it, dither keeps
+        // it on average. Digital silence must stay exactly zero.
+        const int n=48000;
+        std::vector<float> quiet(n,.4f/32767.0f), silence(n,0.0f);
+        auto meanOf=[&](const std::string& path) {
+            std::ifstream file(path, std::ios::binary);
+            std::vector<char> bytes((std::istreambuf_iterator<char>(file)), {});
+            double sum=0; int nonZero=0;
+            for (int i=0;i<n*2;++i) {
+                const auto lo=static_cast<uint8_t>(bytes[44+i*2]);
+                const auto hi=static_cast<uint8_t>(bytes[45+i*2]);
+                const int16_t v=static_cast<int16_t>(lo | (hi<<8));
+                sum+=v; nonZero+=v!=0;
+            }
+            return std::make_pair(sum/(n*2), nonZero);
+        };
+        for (bool dither : {false, true}) {
+            WavWriter q(dir+"/quiet.wav",48000,WavWriter::Format::Pcm16,dither);
+            q.append(quiet.data(),quiet.data(),n);q.finish();
+            const auto [mean,nonZero]=meanOf(dir+"/quiet.wav");
+            if (dither) check(std::abs(mean-.4)<.03, "dither preserves sub-LSB level on average");
+            else check(nonZero==0, "undithered PCM truncates sub-LSB level to silence");
+            WavWriter z(dir+"/zero.wav",48000,WavWriter::Format::Pcm16,dither);
+            z.append(silence.data(),silence.data(),n);z.finish();
+            check(meanOf(dir+"/zero.wav").second==0, "digital silence stays exactly zero");
+        }
     }
     std::cout << "Master streaming matches buffered PCM, processing, tail and fade exactly\n";
     std::cout << "All stem routing, alignment, sidechain, state, errors and WAV checks passed\n";

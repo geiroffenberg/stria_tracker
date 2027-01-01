@@ -1,7 +1,5 @@
 # Stria — User Manual
 
-> Work in progress. Sections marked *TBD* need content added as the app evolves.
-
 ---
 
 ## Table of Contents
@@ -624,7 +622,20 @@ Row 5:  C-4 kick       | (no send, back to normal routing)
 | X digit | Curve |
 |---|---|
 | 0 | Flat (same volume each retrig) |
-| 1–9 | *TBD — document curve shapes* |
+| 1 | Gentle fade — each retrig ×0.88 |
+| 2 | Medium fade — each retrig ×0.72 |
+| 3 | Strong fade — each retrig ×0.58 |
+| 4 | Steep fade — each retrig ×0.42 |
+| 5 | Flat (same as 0) |
+| 6 | Gentle swell — each retrig ×1.08 |
+| 7 | Medium swell — each retrig ×1.18 |
+| 8 | Strong swell — each retrig ×1.32 |
+| 9 | Steep swell — each retrig ×1.5 |
+
+The first hit of each line plays at the row's volume, and each further retrig
+in that line is multiplied by the factor again. For example, `RET 44` plays
+four hits at roughly 100%, 42%, 18% and 7%. The curve restarts on every line.
+Swells cannot go above full volume, so start them from a lower row volume.
 
 #### SLU / SLD — Pitch Slide Detail
 
@@ -706,9 +717,39 @@ Where `x` is the channel number: `1`–`9` for tracks 1–9, `A`–`G` for track
 
 Insert FX commands automate parameters of an insert effect slot from the pattern.
 
-Format: slot number + function number encoded as a command code.
+Commands are written `F[S][N]`: `S` is the insert slot (1–6) on the track
+where the command is placed, and `N` is the function (0–9). For example,
+`F13 40` sets the main control of slot 1 to 40. Values 00–99 cover the
+control's full range unless noted. The command picker only lists the
+functions the slot's current effect supports.
 
-*TBD — document specific function numbers per effect type.*
+Functions shared by every effect:
+
+| Command | Control |
+|---|---|
+| `F[S]0` | Reset the slot to its saved mixer settings (value ignored; use 00) |
+| `F[S]1` | Bypass: 00=off, 01–99=on |
+| `F[S]6` | Dry level |
+| `F[S]7` | Wet level |
+
+Effect-specific functions:
+
+| Effect | `F[S]2` | `F[S]3` | `F[S]4` | `F[S]5` | `F[S]8` | `F[S]9` |
+|---|---|---|---|---|---|---|
+| Reverb | Freeze (00=off, 01–99=on) | Room size | Damp | Width | — | — |
+| Delay | Sync flag (no audible change — see Delay in Insert Effects) | Time (1–2000 ms) | Feedback | Hi-pass cutoff | — | — |
+| Filter | — | Cutoff | Resonance | — | — | — |
+| Distortion | — | Drive | Tone | — | — | — |
+| Bitcrusher | — | Bit depth | Sample rate | — | — | — |
+| Clipper | — | Input gain | — | — | — | — |
+| Chorus | Stereo (00=mono, 01–99=stereo) | Rate | Depth | Delay | — | — |
+| Flanger | Stereo (00=mono, 01–99=stereo) | Rate | Depth | Delay | Feedback (00=-95%, 49/50≈0, 99=+95%) | — |
+| EQ | — | Low gain | Mid gain | — | — | — |
+| EQ-5 | — | Bass | Presence | Air | Warmth | Clarity |
+| Compressor | Knee (00=hard, 01–99=soft) | Threshold | Ratio | Makeup gain | — | — |
+| Sidechain | Source track | Threshold | Duck amount | — | Attack | Release |
+
+EQ-5 gains map 00=-10 dB, 49/50≈0 dB, 99=+10 dB.
 
 ---
 
@@ -742,7 +783,12 @@ A stereo feedback delay with tempo-sync capability and a hi-pass filter on the f
 | HP Cutoff | 0–1 | Hi-pass filter on feedback (0 = off) |
 | Dry | 0–1 | Dry signal level |
 | Wet | 0–1 | Delayed signal level |
-| Sync | on/off | Tempo-sync mode *(TBD)* |
+| Sync | FREE / SYNC | SYNC sets the time in pattern rows (1–64) instead of ms, using the current pattern's BPM and LPB (max 2000 ms) |
+
+In SYNC mode the delay time is calculated when you change the delay. If you
+later change BPM or LPB, open the delay and adjust its row count (or switch
+SYNC off and on) to re-sync it. The `F[S]2` pattern command does not change
+the delay time; use `F[S]3` to set the time from a pattern.
 
 ---
 
@@ -777,11 +823,10 @@ The transport bar sits at the bottom of every screen.
 | Control | Description |
 |---|---|
 | Play / Stop | Start or stop playback |
-| Record | *TBD* |
-| BPM display | Shows current pattern tempo; tap to edit |
-| LPB display | Shows lines per beat; tap to edit |
-| Pattern follow | Toggle whether playback follows the song arrangement or loops the current pattern |
-| Loop | When active in pattern mode, the pattern loops continuously. Any changes made to notes, instruments, or settings during playback are picked up automatically at the start of the next loop iteration — no stop/restart required. This live looping applies only when Play is pressed on the **PATTERN** tab; pressing Play on SONG, INST or MIXER plays the arrangement instead, where edits are heard after Stop and Play. |}
+| Loop | When active in pattern mode, the pattern loops continuously. Any changes made to notes, instruments, or settings during playback are picked up automatically at the start of the next loop iteration — no stop/restart required. This live looping applies only when Play is pressed on the **PATTERN** tab; pressing Play on SONG, INST or MIXER plays the arrangement instead, where edits are heard after Stop and Play. |
+| BPM | Tempo of the current pattern (20–300). Drag up or right to increase, down or left to decrease |
+| BEATS | Number of beats in the current pattern (up to 99). It cannot be reduced below rows that contain data |
+| LPB | Lines per beat (1–99). Can only be changed while the current pattern is empty |
 
 ---
 
@@ -819,7 +864,7 @@ Use **Choose Project Folder** to grant the app access to a folder via the Androi
 
 ### Export WAV
 
-**Export WAV** renders the full song offline to a stereo 16-bit WAV file saved inside the project folder, including master processing and the current mute/solo settings.
+**Export WAV** renders the full song offline to a stereo 16-bit WAV file saved inside the project folder, including master processing and the current mute/solo settings. A tiny amount of dither noise is added when converting to 16-bit, which keeps quiet fades and reverb tails smooth instead of grainy. Digital silence stays completely silent.
 
 ### Export Stems
 

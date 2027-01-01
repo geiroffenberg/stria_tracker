@@ -11,12 +11,15 @@
 #include <vector>
 
 // Streams stereo WAV in bounded blocks; float stems retain unclipped headroom.
+// Pcm16 with dither=true adds TPDF dither (±1 LSB, fixed seed so exports are
+// reproducible); exact 0.0 samples stay 0 so digital silence stays clean.
 class WavWriter {
 public:
     enum class Format { Float32, Pcm16 };
 
-    WavWriter(const std::string& path, int sampleRate, Format format = Format::Float32)
-        : mSampleRate(sampleRate), mFormat(format) {
+    WavWriter(const std::string& path, int sampleRate, Format format = Format::Float32,
+              bool dither = false)
+        : mSampleRate(sampleRate), mFormat(format), mDither(dither) {
         mFile.exceptions(std::ios::failbit | std::ios::badbit);
         mFile.open(path, std::ios::binary | std::ios::trunc);
         writeHeader(0);
@@ -42,6 +45,11 @@ public:
                 if (mFormat == Format::Float32) {
                     static_assert(sizeof(bits) == sizeof(value));
                     std::memcpy(&bits, &value, sizeof(bits));
+                } else if (mDither && value != 0.0f) {
+                    const double scaled = std::clamp(static_cast<double>(value), -1.0, 1.0) * 32767.0;
+                    const double noise = ditherUniform() - ditherUniform();
+                    const double q = std::floor(scaled + noise + 0.5);
+                    bits = static_cast<uint16_t>(static_cast<int16_t>(std::clamp(q, -32767.0, 32767.0)));
                 } else {
                     // Match Dart's existing clamp, double-precision scale and truncation.
                     bits = static_cast<uint16_t>(static_cast<int16_t>(
@@ -69,6 +77,12 @@ public:
     }
 
 private:
+    // Uniform [0, 1) from a small LCG; quality is ample for dither noise.
+    double ditherUniform() {
+        mDitherState = mDitherState * 1664525u + 1013904223u;
+        return static_cast<double>(mDitherState >> 8) * (1.0 / 16777216.0);
+    }
+
     void u32(uint32_t value) {
         const char bytes[] = {static_cast<char>(value), static_cast<char>(value >> 8),
                               static_cast<char>(value >> 16), static_cast<char>(value >> 24)};
@@ -92,6 +106,8 @@ private:
     std::ofstream mFile;
     int mSampleRate;
     Format mFormat;
+    bool mDither;
+    uint32_t mDitherState = 0x2545F491u;
     uint64_t mFrames = 0;
     std::vector<char> mBytes;
 };

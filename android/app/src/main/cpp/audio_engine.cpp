@@ -5216,7 +5216,7 @@ std::vector<float> AudioEngine::renderOffline(int& outSampleRate, int maxTailSec
             }
             if (masterFile) {
                 masterWriter = std::make_unique<WavWriter>(
-                    masterPath, outSampleRate, WavWriter::Format::Pcm16);
+                    masterPath, outSampleRate, WavWriter::Format::Pcm16, /*dither=*/true);
             }
             if (stems) {
                 bool anyStem = false;
