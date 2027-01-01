@@ -590,6 +590,23 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
                 if (enginePtr != 0L) nativeSetMasterCompressorParams(enginePtr, slotIdx, threshold.toFloat(), ratio.toFloat(), attack.toFloat(), release.toFloat(), makeup.toFloat(), knee)
                 result.success(null)
             }
+            "setTrackMaximizerParams" -> {
+                val trackIdx = call.argument<Int>("trackIdx") ?: 0
+                val slotIdx  = call.argument<Int>("slotIdx") ?: 0
+                val gain     = call.argument<Double>("gain") ?: 0.0
+                val ceiling  = call.argument<Double>("ceiling") ?: 0.975
+                val release  = call.argument<Double>("release") ?: 0.5
+                if (enginePtr != 0L) nativeSetTrackMaximizerParams(enginePtr, trackIdx, slotIdx, gain.toFloat(), ceiling.toFloat(), release.toFloat())
+                result.success(null)
+            }
+            "setMasterMaximizerParams" -> {
+                val slotIdx = call.argument<Int>("slotIdx") ?: 0
+                val gain    = call.argument<Double>("gain") ?: 0.0
+                val ceiling = call.argument<Double>("ceiling") ?: 0.975
+                val release = call.argument<Double>("release") ?: 0.5
+                if (enginePtr != 0L) nativeSetMasterMaximizerParams(enginePtr, slotIdx, gain.toFloat(), ceiling.toFloat(), release.toFloat())
+                result.success(null)
+            }
             "setTrackSidechainParams" -> {
                 val trackIdx    = call.argument<Int>("trackIdx") ?: 0
                 val slotIdx     = call.argument<Int>("slotIdx") ?: 0
@@ -885,6 +902,8 @@ class AudioEnginePlugin : FlutterPlugin, MethodCallHandler {
     private external fun nativeSetMasterEqParams(ptr: Long, slotIdx: Int, lowGain: Float, lowFreq: Float, midGain: Float, midFreq: Float, midQ: Float, highGain: Float, highFreq: Float, warmthGain: Float, clarityGain: Float)
     private external fun nativeSetTrackCompressorParams(ptr: Long, trackIdx: Int, slotIdx: Int, threshold: Float, ratio: Float, attack: Float, release: Float, makeup: Float, knee: Int)
     private external fun nativeSetMasterCompressorParams(ptr: Long, slotIdx: Int, threshold: Float, ratio: Float, attack: Float, release: Float, makeup: Float, knee: Int)
+    private external fun nativeSetTrackMaximizerParams(ptr: Long, trackIdx: Int, slotIdx: Int, gain: Float, ceiling: Float, release: Float)
+    private external fun nativeSetMasterMaximizerParams(ptr: Long, slotIdx: Int, gain: Float, ceiling: Float, release: Float)
     private external fun nativeSetTrackSidechainParams(ptr: Long, trackIdx: Int, slotIdx: Int, sourceTrack: Int, threshold: Float, duck: Float, attack: Float, release: Float)
     private external fun nativeSetMasterSidechainParams(ptr: Long, slotIdx: Int, sourceTrack: Int, threshold: Float, duck: Float, attack: Float, release: Float)
     private external fun nativeSetSamplerSample(ptr: Long, slot: Int, path: String): Boolean

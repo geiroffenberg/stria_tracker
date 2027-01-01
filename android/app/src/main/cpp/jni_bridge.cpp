@@ -489,6 +489,20 @@ Java_com_metamind_stria_AudioEnginePlugin_nativeSetMasterCompressorParams(
 }
 
 JNIEXPORT void JNICALL
+Java_com_metamind_stria_AudioEnginePlugin_nativeSetTrackMaximizerParams(
+        JNIEnv*, jobject, jlong ptr, jint trackIdx, jint slotIdx,
+        jfloat gain, jfloat ceiling, jfloat release) {
+    reinterpret_cast<AudioEngine*>(ptr)->setTrackMaximizerParams(trackIdx, slotIdx, gain, ceiling, release);
+}
+
+JNIEXPORT void JNICALL
+Java_com_metamind_stria_AudioEnginePlugin_nativeSetMasterMaximizerParams(
+        JNIEnv*, jobject, jlong ptr, jint slotIdx,
+        jfloat gain, jfloat ceiling, jfloat release) {
+    reinterpret_cast<AudioEngine*>(ptr)->setMasterMaximizerParams(slotIdx, gain, ceiling, release);
+}
+
+JNIEXPORT void JNICALL
 Java_com_metamind_stria_AudioEnginePlugin_nativeSetTrackSidechainParams(
         JNIEnv*, jobject, jlong ptr, jint trackIdx, jint slotIdx,
         jint sourceTrack, jfloat threshold, jfloat duck, jfloat attack, jfloat release) {

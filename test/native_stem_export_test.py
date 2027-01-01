@@ -470,9 +470,42 @@ void checkLiveCallback() {
     check(clean, "oversized callback renders finite audio in every frame");
     std::cout << "Glitch counter and chunked callback checks passed\n";
 }
+void checkMaximizer() {
+    auto peakOf=[](const std::vector<float>& a) {
+        float p=0; for (float v : a) p=std::max(p,std::abs(v)); return p;
+    };
+    auto withMaximizer=[](float gain, float ceiling, float release) {
+        auto engine=make(false,false,false);
+        engine->setMasterInsertEffect(1,12,1);
+        engine->setMasterInsertMix(1,0,1);
+        engine->setMasterMaximizerParams(1,gain,ceiling,release);
+        int rate;
+        return engine->renderOffline(rate,0);
+    };
+    int rate;
+    const auto ref=make(false,false,false)->renderOffline(rate,0);
+    check(peakOf(ref)>.05f && peakOf(ref)<1.0f, "maximizer reference is audible and unclipped");
+
+    // 0 dB gain under a 0 dBFS ceiling: only the look-ahead delay remains.
+    const auto flat=withMaximizer(0,1,.5f);
+    const int look=InsertEffect::kMxLookahead-1; // an N-slot ring delays by N-1
+    bool delayedCopy=flat.size()==ref.size();
+    for (int c=0;c<look*2 && delayedCopy;++c) delayedCopy=flat[c]==0.0f;
+    for (size_t i=0;i+look*2<ref.size() && delayedCopy;++i) delayedCopy=flat[i+look*2]==ref[i];
+    check(delayedCopy, "maximizer at 0 dB is a clean look-ahead delay");
+
+    // +24 dB into a -6 dBFS ceiling: much louder, never above the ceiling.
+    const auto loud=withMaximizer(1,.5f,.5f);
+    const float ceiling=std::pow(10.0f,-6.0f/20.0f);
+    check(peakOf(loud)<=ceiling+1e-6f, "maximizer output never exceeds the ceiling");
+    check(energy(loud)>energy(ref)*2, "maximizer makes quiet material louder");
+    check(withMaximizer(1,.5f,0)!=loud, "release setting changes the result");
+    std::cout << "Maximizer ceiling, gain and transparency checks passed\n";
+}
 int main(int argc, char** argv) {
     checkVoiceRecovery();
     const std::string dir=argv[1];
+    checkMaximizer();
     checkSamplerLoopAttack(dir);
     checkSamplerWavFormats(dir);
     checkLiveCallback();

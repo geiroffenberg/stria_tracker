@@ -120,3 +120,26 @@ commands and saved-song identifier are unchanged. Older songs load automatically
 The processed (wet) signal clips at -0.1 dBFS. Adding dry signal can exceed this
 level. This is not a look-ahead or true-peak limiter. The separate master safety
 limiter is unchanged.
+
+---
+
+## Maximizer
+
+A look-ahead brickwall limiter for making a track or the whole mix louder
+without clipping. Turn up **Gain** to push the level; the Maximizer turns
+the peaks down just before they arrive, so the processed (wet) signal never
+goes above the **Ceiling**. Put it last on the master for final loudness.
+
+| Parameter | Range | Description |
+|---|---|---|
+| Gain | 0 to +24 dB | How hard the signal is pushed into the limiter |
+| Ceiling | -12 to 0 dBFS | Highest level the output may reach (default -0.3 dBFS) |
+| Release | 10–1000 ms | How quickly the level recovers after a peak (default 100 ms) |
+| Dry | 0–1 | Unprocessed signal (default 0; adding dry can exceed the ceiling) |
+| Wet | 0–1 | Limited signal (default 1) |
+
+Short release sounds louder but can distort bass; long release is smoother.
+The look-ahead delays the signal by about 1.5 ms. Unlike the Clipper, the
+Maximizer reduces the level smoothly instead of cutting off the peaks.
+
+Pattern commands: `F[S]3` Gain, `F[S]4` Ceiling, `F[S]5` Release.

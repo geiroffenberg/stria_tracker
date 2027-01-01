@@ -480,6 +480,19 @@ struct InsertEffect {
     float cmpEnvL      = 0.0f;   // envelope follower state left
     float cmpEnvR      = 0.0f;   // envelope follower state right
 
+    // Maximizer (type == 12) — look-ahead brickwall limiter with input gain.
+    // Fixed-size ring so nothing is ever allocated on the audio thread.
+    static constexpr int kMxLookahead = 72; // ~1.5 ms @ 48 kHz
+    float mxGain     = 0.0f;   // 0..1 → 0..+24 dB input gain
+    float mxCeiling  = 0.975f; // 0..1 → −12..0 dBFS (0.975 = −0.3 dBFS)
+    float mxRelease  = 0.5f;   // 0..1 → 10..1000 ms (log, 0.5 = 100 ms)
+    std::array<float, kMxLookahead> mxRingL{};
+    std::array<float, kMxLookahead> mxRingR{};
+    int   mxWriteIdx = 0;
+    int   mxHold     = 0;      // samples left before the peak envelope may fall
+    float mxPeakEnv  = 0.0f;
+    float mxGainEnv  = 1.0f;
+
     // Sidechain Ducker (type == 10) — listens to another track's raw signal
     // (captured once per callback into AudioEngine::mSidechainSnapshotL/R,
     // see processEffects()) and reduces THIS slot's own signal in response.
@@ -712,6 +725,8 @@ public:
     /// Configure compressor parameters on a track/master insert effect slot (type 8).
     void setTrackCompressorParams(int trackIdx, int slotIdx, float threshold, float ratio, float attack, float release, float makeup, int knee);
     void setMasterCompressorParams(int slotIdx, float threshold, float ratio, float attack, float release, float makeup, int knee);
+    void setTrackMaximizerParams(int trackIdx, int slotIdx, float gain, float ceiling, float release);
+    void setMasterMaximizerParams(int slotIdx, float gain, float ceiling, float release);
 
     /// Configure sidechain ducker parameters on a track/master insert effect slot (type 10).
     /// sourceTrack: 0-15 = track index to listen to; -1 = none selected (pass-through, no ducking).

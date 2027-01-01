@@ -746,6 +746,7 @@ Effect-specific functions:
 | EQ | — | Low gain | Mid gain | High gain | — | — |
 | EQ-5 | — | Bass | Presence | Air | Warmth | Clarity |
 | Compressor | Knee (00=hard, 01–99=soft) | Threshold | Ratio | Makeup gain | Attack | Release |
+| Maximizer | — | Gain (00=0 dB, 99=+24 dB) | Ceiling (00=-12 dB, 99=0 dB) | Release (10–1000 ms) | — | — |
 | Sidechain | Source track | Threshold | Duck amount | — | Attack | Release |
 
 EQ gains map 00=-12 dB, 49/50≈0 dB, 99=+12 dB. EQ-5 gains map 00=-10 dB,

@@ -236,6 +236,15 @@ void syncReverbState(InsertEffect& fx) {
     fx.reverb.setmode(fx.reverbFreeze ? 1.0f : 0.0f);
 }
 
+void resetMaximizerState(InsertEffect& fx) {
+    fx.mxRingL.fill(0.0f);
+    fx.mxRingR.fill(0.0f);
+    fx.mxWriteIdx = 0;
+    fx.mxHold = 0;
+    fx.mxPeakEnv = 0.0f;
+    fx.mxGainEnv = 1.0f;
+}
+
 void resetInsertHistory(InsertEffect& fx) {
     fx.reverb.setmode(0.0f);
     fx.reverb.mute();
@@ -258,6 +267,7 @@ void resetInsertHistory(InsertEffect& fx) {
     std::memset(fx.eqZx, 0, sizeof(fx.eqZx));
     std::memset(fx.eqZy, 0, sizeof(fx.eqZy));
     fx.cmpEnvL = fx.cmpEnvR = fx.scEnv = 0.0f;
+    resetMaximizerState(fx);
 }
 
 void applyInsertFxCommand(InsertEffect& fx, int function, int value) {
@@ -331,6 +341,7 @@ void applyInsertFxCommand(InsertEffect& fx, int function, int value) {
         fx.eqDirty = true;
         if (fx.type == 11) fx.dryLevel = 0.0f;
         if (fx.type == 9) fx.dryLevel = 1.0f;
+        if (fx.type == 12) fx.dryLevel = 0.0f;
         // Compressor defaults
         fx.cmpThreshold = 0.7f; fx.cmpRatio   = 0.2f;
         fx.cmpAttack    = 0.1f; fx.cmpRelease = 0.2f;
@@ -343,6 +354,11 @@ void applyInsertFxCommand(InsertEffect& fx, int function, int value) {
         fx.scAttack      = 0.05f;
         fx.scRelease     = 0.3f;
         fx.scEnv         = 0.0f;
+        // Maximizer defaults
+        fx.mxGain    = 0.0f;
+        fx.mxCeiling = 0.975f;
+        fx.mxRelease = 0.5f;
+        resetMaximizerState(fx);
         return;
     }
     switch (function) {
@@ -481,6 +497,14 @@ void applyInsertFxCommand(InsertEffect& fx, int function, int value) {
             case 4: fx.scDuck        = fxValueToUnit(value); break;
             case 8: fx.scAttack      = fxValueToUnit(value); break;
             case 9: fx.scRelease     = fxValueToUnit(value); break;
+            default: break;
+        }
+    } else if (fx.type == 12) {
+        // Maximizer
+        switch (function) {
+            case 3: fx.mxGain    = fxValueToUnit(value); break;
+            case 4: fx.mxCeiling = fxValueToUnit(value); break;
+            case 5: fx.mxRelease = fxValueToUnit(value); break;
             default: break;
         }
     }
@@ -2149,6 +2173,7 @@ void AudioEngine::setMasterInsertEffect(int slotIdx, int effectType, float initi
     fx.scAttack = 0.05f;
     fx.scRelease = 0.3f;
     fx.scEnv = 0.0f;
+    resetMaximizerState(fx);
 }
 
 void AudioEngine::setMasterInsertMix(int slotIdx, float dryLevel, float wetLevel) {
@@ -2289,6 +2314,7 @@ void AudioEngine::setTrackInsertEffect(int trackIdx, int slotIdx, int effectType
     fx.scAttack = 0.05f;
     fx.scRelease = 0.3f;
     fx.scEnv = 0.0f;
+    resetMaximizerState(fx);
 }
 
 void AudioEngine::setTrackInsertMix(int trackIdx, int slotIdx, float dryLevel, float wetLevel) {
@@ -2530,6 +2556,26 @@ void AudioEngine::setMasterCompressorParams(int slotIdx,
     if (slotIdx < 0 || slotIdx >= kMaxInsertSlots) return;
     std::lock_guard<std::mutex> lock(mVoiceMutex);
     applyCompressorParams(mMasterInserts[slotIdx], threshold, ratio, attack, release, makeup, knee);
+}
+
+static void applyMaximizerParams(InsertEffect& fx, float gain, float ceiling, float release) {
+    fx.mxGain    = std::clamp(gain,    0.0f, 1.0f);
+    fx.mxCeiling = std::clamp(ceiling, 0.0f, 1.0f);
+    fx.mxRelease = std::clamp(release, 0.0f, 1.0f);
+}
+
+void AudioEngine::setTrackMaximizerParams(int trackIdx, int slotIdx,
+                                          float gain, float ceiling, float release) {
+    if (trackIdx < 0 || trackIdx >= kMaxVoices) return;
+    if (slotIdx < 0 || slotIdx >= kMaxInsertSlots) return;
+    std::lock_guard<std::mutex> lock(mVoiceMutex);
+    applyMaximizerParams(mTrackInserts[trackIdx][slotIdx], gain, ceiling, release);
+}
+
+void AudioEngine::setMasterMaximizerParams(int slotIdx, float gain, float ceiling, float release) {
+    if (slotIdx < 0 || slotIdx >= kMaxInsertSlots) return;
+    std::lock_guard<std::mutex> lock(mVoiceMutex);
+    applyMaximizerParams(mMasterInserts[slotIdx], gain, ceiling, release);
 }
 
 static void applySidechainParams(InsertEffect& fx, int sourceTrack,
@@ -3041,6 +3087,53 @@ void AudioEngine::processEffects(float* outL, float* outR, int numFrames, Insert
 
                 outL[i] = outL[i] * fx.dryLevel + outL[i] * gainLin * fx.wetLevel;
                 outR[i] = outR[i] * fx.dryLevel + outR[i] * gainLin * fx.wetLevel;
+            }
+        } else if (fx.type == 12) {
+            // ── Maximizer: look-ahead brickwall limiter with input gain ────
+            // The peak envelope holds every input peak for the whole look-ahead
+            // window, and the gain drops instantly, so each sample leaving the
+            // ring has already been turned down enough: the wet signal never
+            // exceeds the ceiling. Dry is read from the same ring so dry and
+            // wet stay time-aligned.
+            const float sr = mCachedSampleRate > 0.0f ? mCachedSampleRate : 48000.0f;
+            const float gainLin = std::pow(10.0f, fx.mxGain * 24.0f / 20.0f);
+            const float ceiling = std::pow(10.0f, (fx.mxCeiling * 12.0f - 12.0f) / 20.0f);
+            const float relMs = 10.0f * std::pow(100.0f, fx.mxRelease);
+            const float peakRelK = std::exp(-1.0f / (sr * 0.001f));
+            const float gainRelK = 1.0f - std::exp(-1.0f / (sr * relMs * 0.001f));
+            constexpr int kLook = InsertEffect::kMxLookahead;
+
+            for (int i = 0; i < numFrames; ++i) {
+                const float inL = outL[i];
+                const float inR = outR[i];
+                const float peakIn = std::max(std::fabs(inL), std::fabs(inR)) * gainLin;
+
+                if (peakIn >= fx.mxPeakEnv) {
+                    fx.mxPeakEnv = peakIn;
+                    fx.mxHold = kLook;
+                } else if (fx.mxHold > 0) {
+                    --fx.mxHold;
+                } else {
+                    fx.mxPeakEnv = std::max(peakIn, fx.mxPeakEnv * peakRelK);
+                }
+
+                const float targetGain = fx.mxPeakEnv > ceiling ? ceiling / fx.mxPeakEnv : 1.0f;
+                if (targetGain < fx.mxGainEnv) {
+                    fx.mxGainEnv = targetGain;
+                } else {
+                    fx.mxGainEnv += (targetGain - fx.mxGainEnv) * gainRelK;
+                }
+
+                fx.mxRingL[fx.mxWriteIdx] = inL;
+                fx.mxRingR[fx.mxWriteIdx] = inR;
+                fx.mxWriteIdx = (fx.mxWriteIdx + 1) % kLook;
+                const float dL = fx.mxRingL[fx.mxWriteIdx];
+                const float dR = fx.mxRingR[fx.mxWriteIdx];
+                const float g = gainLin * fx.mxGainEnv;
+                const float wL = std::clamp(dL * g, -ceiling, ceiling);
+                const float wR = std::clamp(dR * g, -ceiling, ceiling);
+                outL[i] = dL * fx.dryLevel + wL * fx.wetLevel;
+                outR[i] = dR * fx.dryLevel + wR * fx.wetLevel;
             }
         }
     }

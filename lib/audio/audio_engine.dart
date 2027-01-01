@@ -724,6 +724,29 @@ class AudioEngine {
     });
   }
 
+  Future<void> setTrackMaximizerParams(int trackIdx, int slotIdx,
+      double gain, double ceiling, double release) async {
+    if (!_initialised) return;
+    await _channel.invokeMethod('setTrackMaximizerParams', {
+      'trackIdx': trackIdx,
+      'slotIdx': slotIdx,
+      'gain': gain,
+      'ceiling': ceiling,
+      'release': release,
+    });
+  }
+
+  Future<void> setMasterMaximizerParams(int slotIdx,
+      double gain, double ceiling, double release) async {
+    if (!_initialised) return;
+    await _channel.invokeMethod('setMasterMaximizerParams', {
+      'slotIdx': slotIdx,
+      'gain': gain,
+      'ceiling': ceiling,
+      'release': release,
+    });
+  }
+
   Future<void> setTrackSidechainParams(int trackIdx, int slotIdx,
       int sourceTrack, double threshold, double duck, double attack,
       double release) async {

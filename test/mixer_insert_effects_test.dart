@@ -95,6 +95,18 @@ void main() {
     expect(insertEffectDisplayName('EQ'), 'EQ');
   });
 
+  test('Maximizer exposes gain, ceiling and release commands', () {
+    expect([
+      for (var f = 0; f < 10; f++)
+        if (fxInsertFunctionIsUsedForEffect('MAXIMIZER', f)) f,
+    ], [0, 1, 3, 4, 5, 6, 7]);
+    expect(fxInsertFunctionNameForEffect('MAXIMIZER', 3), 'Gain');
+    expect(fxInsertFunctionShortLabelForEffect('MAXIMIZER', 4), 'CEIL');
+    expect(fxInsertFunctionHintForEffect('MAXIMIZER', 3), contains('+24 dB'));
+    expect(fxInsertFunctionHintForEffect('MAXIMIZER', 4), contains('-12 dB'));
+    expect(fxInsertFunctionHintForEffect('MAXIMIZER', 5), contains('1000 ms'));
+  });
+
   test('EQ-5 sends all gains through the track and master bridge', () async {
     await AudioEngine.instance.setTrackEq5Params(2, 4, 1, 2, 3, 4, 5);
     await AudioEngine.instance.setMasterEq5Params(4, -1, -2, -3, -4, -5);
@@ -128,6 +140,10 @@ void main() {
           'clarity': 4.0, 'air': 5.0, 'dry': 0.0, 'wet': 1.0,
         },
         {'type': 'LIMITER', 'gain': 0.25, 'dry': 0.0, 'wet': 1.0},
+        {
+          'type': 'MAXIMIZER', 'gain': 0.5, 'ceiling': 0.9, 'release': 0.3,
+          'dry': 0.0, 'wet': 1.0,
+        },
       ];
       state.setInsertSnapshot({'master': slots, 'tracks': [slots]});
       expect(await state.saveSong(), isTrue);
@@ -147,6 +163,16 @@ void main() {
             call.method == (onMaster ? 'setMasterLimiterParams' : 'setTrackLimiterParams'))
             .arguments as Map;
         expect(clip['gain'], 0.25);
+        final maxEffect = calls.firstWhere((call) =>
+            call.method == (onMaster ? 'setMasterInsertEffect' : 'setTrackInsertEffect')
+            && (call.arguments as Map)['effectType'] == 12);
+        expect((maxEffect.arguments as Map)['slotIdx'], 2);
+        final max = calls.lastWhere((call) =>
+            call.method == (onMaster ? 'setMasterMaximizerParams' : 'setTrackMaximizerParams'))
+            .arguments as Map;
+        expect(max['gain'], 0.5);
+        expect(max['ceiling'], 0.9);
+        expect(max['release'], 0.3);
       }
       expect(state.trackInsertEffectName(0, 0), 'EQ-5');
       expect(state.trackInsertEffectName(0, 1), 'LIMITER');
@@ -239,7 +265,7 @@ void main() {
   });
 
   for (final onMaster in [false, true]) {
-    testWidgets('EQ-5 ${onMaster ? "master" : "track"} editing and snapshot', (
+    testWidgets('EQ-5 and Maximizer ${onMaster ? "master" : "track"} editing and snapshot', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1400, 1100);
@@ -259,17 +285,19 @@ void main() {
         'wet': 1.0,
       };
       final clipper = <String, dynamic>{'type': 'LIMITER', 'gain': 0.25};
+      final maximizer = <String, dynamic>{'type': 'MAXIMIZER', 'gain': 0.25};
       state.setInsertSnapshot({
-        'master': onMaster ? [eq, clipper] : [],
+        'master': onMaster ? [eq, clipper, maximizer] : [],
         'tracks': onMaster
             ? []
             : [
-                [eq, clipper],
+                [eq, clipper, maximizer],
               ],
       });
       if (!onMaster) {
         state.setTrackInsertEffectName(0, 0, 'EQ-5');
         state.setTrackInsertEffectName(0, 1, 'LIMITER');
+        state.setTrackInsertEffectName(0, 2, 'MAXIMIZER');
       }
       await tester.pumpWidget(
         MaterialApp(
@@ -321,6 +349,33 @@ void main() {
           : ((snapshot['tracks'] as List)[0] as List)[1] as Map;
       expect(savedClipper['type'], 'LIMITER');
       expect(savedClipper['gain'], 0.25);
+
+      await tester.tap(find.text('MAXIMIZER'));
+      await tester.pumpAndSettle();
+      expect(find.text('+6.0 dB'), findsOneWidget);
+      expect(find.text('-0.3 dBFS'), findsOneWidget);
+      expect(find.text('100 ms'), findsOneWidget);
+      final maxSliders = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Slider),
+      );
+      expect(maxSliders, findsNWidgets(5));
+      tester.widget<Slider>(maxSliders.at(1)).onChanged!(0.5);
+      await tester.pump();
+      expect(find.text('-6.0 dBFS'), findsOneWidget);
+      final maxArgs = calls.lastWhere((c) => c.method ==
+          (onMaster ? 'setMasterMaximizerParams' : 'setTrackMaximizerParams'))
+          .arguments as Map;
+      expect(maxArgs['gain'], 0.25);
+      expect(maxArgs['ceiling'], 0.5);
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await tester.pumpAndSettle();
+      final savedMax = onMaster
+          ? (state.insertSnapshot['master'] as List)[2] as Map
+          : ((state.insertSnapshot['tracks'] as List)[0] as List)[2] as Map;
+      expect(savedMax['type'], 'MAXIMIZER');
+      expect(savedMax['ceiling'], 0.5);
+      expect(savedMax['release'], 0.5);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }

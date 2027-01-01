@@ -1772,6 +1772,47 @@ class AppState extends ChangeNotifier {
               i('knee', 0),
             );
           }
+        case 'MAXIMIZER':
+          final typeCode = 12;
+          final wet = d('wet', 1.0);
+          if (onMaster) {
+            await AudioEngine.instance.setMasterInsertEffect(
+              slot,
+              typeCode,
+              wet,
+            );
+            await AudioEngine.instance.setMasterInsertMix(
+              slot,
+              d('dry', 0.0),
+              wet,
+            );
+            await AudioEngine.instance.setMasterMaximizerParams(
+              slot,
+              d('gain', 0.0),
+              d('ceiling', 0.975),
+              d('release', 0.5),
+            );
+          } else {
+            await AudioEngine.instance.setTrackInsertEffect(
+              trackIdx!,
+              slot,
+              typeCode,
+              wet,
+            );
+            await AudioEngine.instance.setTrackInsertMix(
+              trackIdx,
+              slot,
+              d('dry', 0.0),
+              wet,
+            );
+            await AudioEngine.instance.setTrackMaximizerParams(
+              trackIdx,
+              slot,
+              d('gain', 0.0),
+              d('ceiling', 0.975),
+              d('release', 0.5),
+            );
+          }
         case 'SIDECHAIN':
           final typeCode = 10;
           final wet = d('wet', 1.0);

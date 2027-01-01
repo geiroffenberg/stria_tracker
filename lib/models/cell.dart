@@ -361,6 +361,16 @@ String fxInsertFunctionNameForEffect(String? effectName, int function) {
           return 'Input gain';
       }
       break;
+    case 'MAXIMIZER':
+      switch (function) {
+        case 3:
+          return 'Gain';
+        case 4:
+          return 'Ceiling';
+        case 5:
+          return 'Release';
+      }
+      break;
     case 'CHORUS':
     case 'FLANGER':
       switch (function) {
@@ -437,6 +447,16 @@ String fxInsertFunctionHintForEffect(String? effectName, int function) {
   }
   if (fx == 'EQ-5' && {3, 4, 5, 8, 9}.contains(function)) {
     return '$name - 00=-10 dB, 49/50=near zero, 99=+10 dB';
+  }
+  if (fx == 'MAXIMIZER') {
+    switch (function) {
+      case 3:
+        return '$name - 00=0 dB, 99=+24 dB';
+      case 4:
+        return '$name - 00=-12 dB, 99=0 dB';
+      case 5:
+        return '$name - 00=10 ms, 99=1000 ms';
+    }
   }
   if (fx == 'EQ' && {3, 4, 5}.contains(function)) {
     return '$name - 00=-12 dB, 49/50=near zero, 99=+12 dB';
@@ -540,6 +560,16 @@ String fxInsertFunctionShortLabelForEffect(String? effectName, int function) {
     case 'LIMITER':
       if (function == 3) return 'PUSH';
       break;
+    case 'MAXIMIZER':
+      switch (function) {
+        case 3:
+          return 'GAIN';
+        case 4:
+          return 'CEIL';
+        case 5:
+          return 'REL';
+      }
+      break;
     case 'CHORUS':
     case 'FLANGER':
       switch (function) {
@@ -629,6 +659,7 @@ bool fxInsertFunctionIsUsedForEffect(String? effectName, int function) {
     case 'BITCRUSHER':
       return function >= 3 && function <= 4;
     case 'EQ':
+    case 'MAXIMIZER':
       return function >= 3 && function <= 5;
     case 'COMPRESSOR':
       return (function >= 2 && function <= 5) || function == 8 || function == 9;
